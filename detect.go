@@ -170,6 +170,10 @@ type Detect[T gotorch.DType] struct {
 // plain Convs); the box branch (cv2) is identical either way, matching the
 // official checkpoints.
 func NewDetect[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Detect[T], error) {
+	return newDetect[T](ch, nc, strides, dw, false)
+}
+
+func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool) (*Detect[T], error) {
 	d := &Detect[T]{nc: nc, strides: strides}
 	regMax := 16
 	c2 := max(16, ch[0]/4, regMax*4)
@@ -236,6 +240,10 @@ func NewDetect[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Dete
 		return NewModuleList[T](stages)
 	}
 	var err error
+	branchNames := [2]string{"cv2", "cv3"}
+	if e2e {
+		branchNames = [2]string{"one2one_cv2", "one2one_cv3"}
+	}
 	if d.cv2, err = build(4*regMax, c2, false); err != nil { // box branch stays legacy
 		return nil, err
 	}
@@ -245,10 +253,10 @@ func NewDetect[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Dete
 	if d.dfl, err = NewDFL[T](regMax); err != nil {
 		return nil, err
 	}
-	if err := d.RegisterModule("cv2", &d.cv2.Module); err != nil {
+	if err := d.RegisterModule(branchNames[0], &d.cv2.Module); err != nil {
 		return nil, err
 	}
-	if err := d.RegisterModule("cv3", &d.cv3.Module); err != nil {
+	if err := d.RegisterModule(branchNames[1], &d.cv3.Module); err != nil {
 		return nil, err
 	}
 	if err := d.RegisterModule("dfl", &d.dfl.Module); err != nil {

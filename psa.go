@@ -246,3 +246,10 @@ func (p *C2PSA[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	}
 	return nn.Call[T](p.cv2, cat)
 }
+
+// AttnMod exposes the attention block for flat (non-list) registration,
+// e.g. v10's PSA stage.
+func (p *PSABlock[T]) AttnMod() *nn.Module[T] { return &p.attn.Module }
+
+// FfnMod exposes the ffn block for flat (non-list) registration.
+func (p *PSABlock[T]) FfnMod() *nn.Module[T] { return &p.ffn.Module }
