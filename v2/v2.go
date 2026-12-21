@@ -1,0 +1,355 @@
+// Package v2 implements YOLOv2 from the darknet yolov2-voc.cfg layer list:
+// the darknet-19 backbone, the [reorg] passthrough (space-to-depth with
+// darknet's channel-interleave ordering, transcribed line-by-line from
+// reorg_cpu), and the anchor-based [region] head decoded per
+// get_region_box. VOC classes (20).
+//
+// Maxpool layers are graph rows (not folded into convs) so darknet's row
+// numbering — which route/reorg relative sources depend on — stays exact.
+//
+// Weights load from a darknet .weights stream in cfg order (BN convs:
+// biases, scales, running mean, running variance, weights; the final
+// linear conv: biases, weights). The official pjreddie.com download is
+// dead; tools/make_v2_weights.py synthesizes a format-correct file and
+// tools/export_v2_golden.py provides the independent PyTorch parity gate.
+package v2
+
+import (
+	"fmt"
+	"math"
+	"os"
+
+	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn"
+
+	"github.com/aixfoundry/goyolo"
+)
+
+type convSpec struct{ out, k, s int }
+
+// convTable mirrors yolov2-voc.cfg: 22 [convolutional] layers in order, all
+// but the last carrying batch-norm.
+var convTable = []convSpec{
+	{32, 3, 1}, {64, 3, 1},
+	{128, 3, 1}, {64, 1, 1}, {128, 3, 1},
+	{256, 3, 1}, {128, 1, 1}, {256, 3, 1},
+	{512, 3, 1}, {256, 1, 1}, {512, 3, 1}, {256, 1, 1}, {512, 3, 1},
+	{1024, 3, 1}, {512, 1, 1}, {1024, 3, 1}, {512, 1, 1}, {1024, 3, 1}, {1024, 3, 1}, {1024, 3, 1},
+	{64, 1, 1},
+	{1024, 3, 1},
+	{125, 1, 1},
+}
+
+const (
+	classes     = 20
+	numBoxes    = 5
+	numVals     = 25 // 4 coords + 1 objectness + classes
+	leakySlope2 = 0.1
+)
+
+// anchors from the cfg [region] section, in grid units.
+var anchors = [10]float64{1.3221, 1.73145, 3.19275, 4.00944, 5.05587, 8.09892, 9.47112, 4.84053, 11.2364, 10.0071}
+
+// convCin is the explicit input-channel table; conv 20 takes the route(-9)
+// passthrough (512ch) and conv 21 takes the reorg+route concat (1280ch).
+var convCin = [23]int{3, 32, 64, 128, 64, 128, 256, 128, 256, 512, 256, 512, 256, 512, 1024, 512, 1024, 512, 1024, 1024, 512, 1280, 1024}
+
+// Model is a built v2 network.
+type Model[T gotorch.DType] struct {
+	nn.Module[T]
+	convs []*nn.Conv2d[T]
+	bns   []*nn.BatchNorm2d[T]
+}
+
+// New builds the architecture (no weights).
+func New[T gotorch.DType]() (*Model[T], error) {
+	m := &Model[T]{}
+	for i, sp := range convTable {
+		cin := convCin[i]
+		last := i == len(convTable)-1
+		cv, err := nn.NewConv2d[T](cin, sp.out, [2]int{sp.k, sp.k}, [2]int{sp.s, sp.s}, [2]int{sp.k / 2, sp.k / 2}, [2]int{1, 1}, last, 1)
+		if err != nil {
+			return nil, fmt.Errorf("goyolo/v2: conv %d: %w", i, err)
+		}
+		m.convs = append(m.convs, cv)
+		if err := m.RegisterModule(fmt.Sprintf("conv%d", i), &cv.Module); err != nil {
+			return nil, err
+		}
+		if last {
+			break
+		}
+		bn, err := nn.NewBatchNorm2d[T](sp.out, 0.1, 1e-5)
+		if err != nil {
+			return nil, err
+		}
+		m.bns = append(m.bns, bn)
+		if err := m.RegisterModule(fmt.Sprintf("bn%d", len(m.bns)-1), &bn.Module); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+// Mod exposes the embedded module base.
+func (m *Model[T]) Mod() *nn.Module[T] { return &m.Module }
+
+// LoadV2Weights consumes a darknet .weights stream (in cfg order) into the model.
+func LoadV2Weights[T gotorch.DType](m *Model[T], path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("goyolo/v2: open %s: %w", path, err)
+	}
+	defer f.Close()
+	st, err := goyolo.ReadDarknetWeights(f)
+	if err != nil {
+		return err
+	}
+	cur := 0
+	take := func(n int) ([]float32, error) {
+		if cur+n > len(st) {
+			return nil, fmt.Errorf("goyolo/v2: weights stream exhausted at %d (want %d more, have %d)", cur, n, len(st))
+		}
+		s := st[cur : cur+n]
+		cur += n
+		return s, nil
+	}
+	copyParam := func(name string, dst *gotorch.Tensor[T], vals []float32) error {
+		shape := dst.Shape()
+		numel := 1
+		for _, d := range shape {
+			numel *= d
+		}
+		if numel != len(vals) {
+			return fmt.Errorf("goyolo/v2: %s wants %d values, got %d", name, numel, len(vals))
+		}
+		src, err := gotorch.New(toT2[T](vals), shape...)
+		if err != nil {
+			return err
+		}
+		_ = dst.SetRequiresGrad(false)
+		if _, err := dst.CopyInplace(src); err != nil {
+			return err
+		}
+		return nil
+	}
+	bi := 0
+	for i, sp := range convTable {
+		last := i == len(convTable)-1
+		if last {
+			v, err := take(sp.out)
+			if err != nil {
+				return err
+			}
+			if err := copyParam(fmt.Sprintf("conv%d.bias", i), m.convs[i].Bias(), v); err != nil {
+				return err
+			}
+		} else {
+			n := sp.out
+			for _, tgt := range []struct {
+				name string
+				t    *gotorch.Tensor[T]
+			}{{fmt.Sprintf("bn%d.bias", bi), m.bns[bi].Bias()}, {fmt.Sprintf("bn%d.weight", bi), m.bns[bi].Weight()},
+				{fmt.Sprintf("bn%d.mean", bi), m.bns[bi].RunningMean()}, {fmt.Sprintf("bn%d.var", bi), m.bns[bi].RunningVar()}} {
+				v, err := take(n)
+				if err != nil {
+					return err
+				}
+				if err := copyParam(tgt.name, tgt.t, v); err != nil {
+					return err
+				}
+			}
+			bi++
+		}
+		fmt.Fprintf(os.Stderr, "DBG conv%d cur(before w)=%d\n", i, cur)
+		w, err := take(convCin[i] * sp.out * sp.k * sp.k)
+		if err != nil {
+			return err
+		}
+		if err := copyParam(fmt.Sprintf("conv%d.weight", i), m.convs[i].Weight(), w); err != nil {
+			return err
+		}
+	}
+	if cur != len(st) {
+		return fmt.Errorf("goyolo/v2: %d unconsumed weight values (cfg mismatch)", len(st)-cur)
+	}
+	return nil
+}
+
+// toT2 converts the fp32 weight stream to the model dtype.
+func toT2[T gotorch.DType](vals []float32) []T {
+	out := make([]T, len(vals))
+	for i, v := range vals {
+		out[i] = numV2[T](float64(v))
+	}
+	return out
+}
+
+// numV2 is the fp32→dtype conversion helper (local copy; DType includes bool
+// which blocks direct numeric conversion).
+func numV2[T gotorch.DType](v float64) T {
+	var z T
+	switch any(z).(type) {
+	case float32:
+		return any(float32(v)).(T)
+	case float64:
+		return any(v).(T)
+	default:
+		return any(v != 0).(T)
+	}
+}
+
+// Forward returns the raw [B, 125, 13, 13] region input tensor. Rows follow
+// darknet's model indexing (pools are rows too), so the route(-9)/(-1,-4)
+// and reorg relative sources resolve exactly as darknet resolves them.
+func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	type rowPlan struct {
+		conv  int // conv-table index, -1 for pool/route/reorg rows
+		pool  bool
+		from  []int // route sources: -1 = previous row, k = absolute row
+		reorg bool
+	}
+	pools := map[int]bool{1: true, 3: true, 7: true, 11: true, 17: true}
+	plan := make([]rowPlan, 31)
+	for r := range 31 {
+		plan[r] = rowPlan{conv: -1, pool: pools[r]}
+	}
+	convRows := map[int]int{0: 0, 2: 1, 4: 2, 5: 3, 6: 4, 8: 5, 9: 6, 10: 7, 12: 8, 13: 9, 14: 10, 15: 11, 16: 12, 18: 13, 19: 14, 20: 15, 21: 16, 22: 17, 23: 18, 24: 19, 26: 20, 29: 21, 30: 22}
+	for r, ci := range convRows {
+		plan[r].conv = ci
+	}
+	plan[25].from = []int{-9}
+	plan[27].reorg = true
+	plan[28].from = []int{-1, -4}
+
+	rows := make([]*gotorch.Tensor[T], 31)
+	y := x
+	for r, pl := range plan {
+		var out *gotorch.Tensor[T]
+		var err error
+		switch {
+		case pl.conv >= 0:
+			y, err = nn.Call[T](m.convs[pl.conv], y)
+			if err != nil {
+				return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
+			}
+			if pl.conv >= 0 && pl.conv < len(m.bns) {
+				if y, err = nn.Call[T](m.bns[pl.conv], y); err != nil {
+					return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
+				}
+			}
+			out, err = y.LeakyReLU(numV2[T](leakySlope2))
+		case pl.pool:
+			out, err = y.MaxPool2d([]int{2, 2}, []int{2, 2}, 0, 1)
+		case pl.reorg:
+			out, err = reorg(y)
+		default: // route
+			if len(pl.from) == 1 {
+				out, err = rows[r+pl.from[0]], nil
+			} else {
+				ins := make([]*gotorch.Tensor[T], len(pl.from))
+				for j, f := range pl.from {
+					src := y
+					if f != -1 {
+						src = rows[r+f]
+					}
+					ins[j] = src
+				}
+				out, err = ins[0].Cat(ins[1:], 1)
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
+		}
+		rows[r] = out
+		y = out
+	}
+	return y, nil
+}
+
+// reorg transcribes darknet reorg_cpu (stride 2) line-for-line:
+// out[b, c2, h2, w2] = in[b, k, j, i] with c2 = k % (c/4), offset = k/(c/4),
+// h2 = j*2 + offset/2, w2 = i*2 + offset%2.
+func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	s := x.Shape()
+	b, c, h, w := s[0], s[1], s[2], s[3]
+	stride := 2
+	oc := c / (stride * stride)
+	in := x.Data()
+	out := make([]T, len(in))
+	for bb := 0; bb < b; bb++ {
+		for k := 0; k < c; k++ {
+			c2 := k % oc
+			offset := k / oc
+			for j := 0; j < h; j++ {
+				for i := 0; i < w; i++ {
+					inIdx := i + w*(j+h*(k+c*bb))
+					w2 := i*stride + offset%stride
+					h2 := j*stride + offset/stride
+					outIdx := w2 + w*stride*(h2+h*stride*(c2+oc*bb))
+					out[outIdx] = in[inIdx]
+				}
+			}
+		}
+	}
+	// the flat buffer is darknet's [oc, h*stride, w*stride] order; the layer
+	// view the conv consumes is [B, 256, 13, 13] — same memory, reshaped.
+	return gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
+}
+
+// Det is one decoded v2 detection in normalized [0,1] image coordinates.
+type Det struct {
+	X, Y, W, H float64
+	Class      int
+	Score      float64
+}
+
+func sigmoid[T float32 | float64](v T) T { return 1 / (1 + T(math.Exp(-float64(v)))) }
+
+// DecodeRegion transcribes darknet's get_region_box + class softmax for the
+// raw [B, 125, 13, 13] region tensor: 5 anchors per cell, entry
+// ((n*25 + c)*H + row)*W + col, boxes in normalized image coordinates.
+func DecodeRegion[T float32 | float64](y *gotorch.Tensor[T], confThres float64) []Det {
+	s := y.Shape()
+	b, hw := s[0], s[2]*s[3]
+	w, h := float64(s[3]), float64(s[2])
+	d := y.Data()
+	var out []Det
+	for bb := 0; bb < b; bb++ {
+		base := bb * numVals * hw
+		for j := 0; j < s[2]; j++ {
+			for i := 0; i < s[3]; i++ {
+				for n := 0; n < numBoxes; n++ {
+					at := func(c int) float64 { return float64(d[base+(n*numVals+c)*hw+j*s[3]+i]) }
+					obj := float64(sigmoid(at(4)))
+					if obj < confThres {
+						continue
+					}
+					best, bestLogit := 0, math.Inf(-1)
+					for c := 0; c < classes; c++ {
+						if v := at(5 + c); float64(v) > bestLogit {
+							bestLogit, best = float64(v), c
+						}
+					}
+					sum := 0.0
+					for c := 0; c < classes; c++ {
+						sum += math.Exp(at(5+c) - bestLogit)
+					}
+					clsScore := math.Exp(at(5+best)-bestLogit) / sum
+					score := obj * clsScore
+					if score < confThres {
+						continue
+					}
+					out = append(out, Det{
+						X:     (float64(i) + float64(sigmoid(T(at(0))))) / w,
+						Y:     (float64(j) + float64(sigmoid(T(at(1))))) / h,
+						W:     math.Exp(at(2)) * anchors[2*n] / w,
+						H:     math.Exp(at(3)) * anchors[2*n+1] / h,
+						Class: best,
+						Score: score,
+					})
+				}
+			}
+		}
+	}
+	return out
+}
