@@ -1,4 +1,5 @@
 testdata/*.pt
 testdata/*.safetensors
+testdata/*.weights
 testdata/coco/
 *.jpg.out.json
