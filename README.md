@@ -13,6 +13,7 @@ v8/              # YOLOv8 n/s/m/l/x 装配 + 权重加载
 v5/              # YOLOv5 n/s/m/l/x（u 变体，anchor-free 头）装配 + 权重加载
 v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加载
 v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权重加载
+v1/              # YOLOv1（darknet cfg 转写；24 conv + [local] + connected）
 cmd/yolo/        # CLI：单图推理 + 计时
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 tools/           # export_weights.py / eval_map.py
