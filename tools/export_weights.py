@@ -35,7 +35,7 @@ outs, h = {}, x
 with torch.no_grad():
     for i, layer in enumerate(net):
         f = layer.f if isinstance(layer.f, (list, tuple)) else [layer.f]
-        args = [h if j == -1 else outs[j] for j in f]
+        args = [h if (j < 0 and i + j < 0) else (outs[i + j] if j < 0 else outs[j]) for j in f]
         h = layer(args[0] if len(args) == 1 else args)
         outs[i] = h
     y = h

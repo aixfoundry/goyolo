@@ -37,9 +37,12 @@ func (g *Graph[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	for i, l := range g.layers {
 		xs := make([]*gotorch.Tensor[T], len(l.From))
 		for j, from := range l.From {
-			if from == -1 {
+			switch {
+			case from == -1:
 				xs[j] = y
-			} else {
+			case from < 0:
+				xs[j] = g.cache[i+from] // ultralytics relative source (-2 = two back)
+			default:
 				xs[j] = g.cache[from]
 			}
 		}

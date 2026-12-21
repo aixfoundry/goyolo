@@ -19,6 +19,7 @@ import (
 
 	"github.com/aixfoundry/goyolo"
 	"github.com/aixfoundry/goyolo/v11"
+	"github.com/aixfoundry/goyolo/v3"
 	"github.com/aixfoundry/goyolo/v5"
 	"github.com/aixfoundry/goyolo/v8"
 )
@@ -77,6 +78,13 @@ func main() {
 		m = mm
 	case "v11":
 		mm, err := v11.Load[float32](*size, 80, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	case "v3":
+		mm, err := v3.Load[float32](*size, 80, *weights)
 		if err != nil {
 			fail(err)
 		}

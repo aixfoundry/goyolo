@@ -12,6 +12,7 @@ goyolo/          # 共享块库：Conv/Bottleneck/C2f/C3/C3k2/C3k/SPPF/C2PSA/Det
 v8/              # YOLOv8 n/s/m/l/x 装配 + 权重加载
 v5/              # YOLOv5 n/s/m/l/x（u 变体，anchor-free 头）装配 + 权重加载
 v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加载
+v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权重加载
 cmd/yolo/        # CLI：单图推理 + 计时
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 tools/           # export_weights.py / eval_map.py
@@ -40,8 +41,8 @@ go run ./cmd/yolo -weights yolov8n.safetensors -image bus.jpg
 go test ./...
 ```
 
-- `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n`：数值 parity 门禁。逐层对照
-  ultralytics 输出，torch.testing 风格 allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核
+- `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n` / `TestGoldenV3u`：数值 parity 门禁。
+  逐层对照 ultralytics 输出，torch.testing 风格 allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核
   实现间无法逐位一致）。
 - `TestBusJpgParity`：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，与
   ultralytics 的预测框配对（分数 ≤0.02、框 ≤5px）。resize 核差异（cv2 vs x/image）
@@ -56,6 +57,8 @@ go test ./...
 | yolov8n | goyolo | 0.5788 | 0.4164 |
 | yolo11n | ultralytics | 0.5824 | 0.4330 |
 | yolo11n | goyolo | 0.5848 | 0.4324 |
+| yolov3u | ultralytics | 0.7245 | 0.5633 |
+| yolov3u | goyolo | 0.7132 | 0.5549 |
 
 差异 ~0.3pp，在 resize 核差异范围内。复现：
 

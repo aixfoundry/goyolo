@@ -9,12 +9,18 @@ import (
 	"os"
 	"time"
 
+	"github.com/aixfoundry/gotorch"
+
 	"github.com/aixfoundry/goyolo"
+	"github.com/aixfoundry/goyolo/v11"
+	"github.com/aixfoundry/goyolo/v3"
+	"github.com/aixfoundry/goyolo/v5"
 	"github.com/aixfoundry/goyolo/v8"
 )
 
 func main() {
 	weights := flag.String("weights", "testdata/yolov8n.safetensors", "safetensors state file")
+	model := flag.String("model", "v8", "v8, v5, v11 or v3")
 	image := flag.String("image", "", "input image (jpg/png)")
 	size := flag.String("size", "n", "model size n|s|m|l|x")
 	imgSize := flag.Int("imgsz", 640, "input square size")
@@ -24,11 +30,42 @@ func main() {
 	warmup := flag.Int("warmup", 1, "warmup forwards before timing")
 	flag.Parse()
 
-	m, err := v8.Load[float32](*size, *nc, *weights)
-	if err != nil {
-		fail(err)
+	type forwarder interface {
+		Forward(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 	}
-	m.Train(false)
+	var m forwarder
+	switch *model {
+	case "v8":
+		mm, err := v8.Load[float32](*size, *nc, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	case "v5":
+		mm, err := v5.Load[float32](*size, *nc, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	case "v11":
+		mm, err := v11.Load[float32](*size, *nc, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	case "v3":
+		mm, err := v3.Load[float32](*size, *nc, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	default:
+		fail(fmt.Errorf("unknown -model %q", *model))
+	}
 
 	if *image == "" {
 		fail(fmt.Errorf("-image is required"))
