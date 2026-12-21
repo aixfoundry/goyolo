@@ -13,6 +13,7 @@ v8/              # YOLOv8 n/s/m/l/x 装配 + 权重加载
 v5/              # YOLOv5 n/s/m/l/x（u 变体，anchor-free 头）装配 + 权重加载
 v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加载
 v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权重加载
+v9/              # YOLOv9-t（ELAN-GELAN：RepNCSPELAN4 + AConv + SPPELAN）装配 + 权重加载
 v10/             # YOLOv10（SCDown + C2fCIB/CIB + PSA + one2one light head）装配 + 权重加载
 v1/              # YOLOv1（darknet cfg 转写；24 conv + [local] + connected；
                  # 真权重 parity + 与 darknet 二进制的检测配对）
@@ -50,11 +51,13 @@ letterbox 预处理、region/detection 解码与 per-class NMS：
 go run ./cmd/yolo -model v2 -weights testdata/yolov2-voc.weights -image dog.jpg
 # dog 0.908 / car 0.866 / bicycle 0.819 —— 与 darknet 二进制一致
 
-YOLOv10（ultralytics 权重导出后）：
+YOLOv9-t / YOLOv10（ultralytics 权重导出后）：
 
 ```bash
+python3 tools/export_weights.py testdata/yolov9t.pt
 python3 tools/export_weights.py yolov10n.pt
-go run ./cmd/yolo -model v10 -weights yolov10n.safetensors -image bus.jpg
+go run ./cmd/yolo -model v9  -weights testdata/yolov9t.safetensors -image bus.jpg
+go run ./cmd/yolo -model v10 -weights yolov10n.safetensors     -image bus.jpg
 ```
 
 权重下载（官方源已下线，走 Wayback Machine 快照）：
@@ -77,7 +80,7 @@ curl -o testdata/yolov2-voc.weights "https://web.archive.org/web/20190425185353i
 go test ./...
 ```
 
-- `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n` / `TestGoldenV3u` / `TestGoldenV10n` / `TestGoldenV1` / `TestGoldenV2`：
+- `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n` / `TestGoldenV3u` / `TestGoldenV10n` / `TestGoldenV9t` / `TestGoldenV1` / `TestGoldenV2`：
   数值 parity 门禁。逐层对照 ultralytics（或独立 torch 转写）输出，torch.testing 风格
   allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核实现间无法逐位一致）。
   v1/v2 用 tools/make_v1_weights.py、make_v2_weights.py 的合成 darknet 格式权重
@@ -88,7 +91,7 @@ go test ./...
 - `TestDogJpgDarknetParity`（v1/v2）：端到端检测 parity，与**本机编译的 darknet
   二进制**对照：darknet letterbox 预处理 → 前向 → region/detection 解码 → per-class
   NMS，检测框按类别 + 中心距配对。
-- `TestBusJpgParity`（v8/v10）：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，
+- `TestBusJpgParity`（v8/v9/v10）：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，
   与 ultralytics 的预测框配对（分数 ≤0.02、框 ≤5px）。resize 核差异（cv2 vs x/image）
   会让贴着 conf 阈值的检测略有出入，属预期。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
