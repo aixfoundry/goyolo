@@ -18,6 +18,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 
 	"github.com/aixfoundry/goyolo"
+	"github.com/aixfoundry/goyolo/v11"
 	"github.com/aixfoundry/goyolo/v5"
 	"github.com/aixfoundry/goyolo/v8"
 )
@@ -40,7 +41,7 @@ type cocoResult struct {
 
 func main() {
 	weights := flag.String("weights", "", "safetensors state file")
-	model := flag.String("model", "v8", "v8 or v5")
+	model := flag.String("model", "v8", "v8, v5 or v11")
 	size := flag.String("size", "n", "model size n|s|m|l|x")
 	images := flag.String("images", "", "image directory")
 	anns := flag.String("anns", "", "instances_val2017.json")
@@ -69,6 +70,13 @@ func main() {
 		m = mm
 	case "v5":
 		mm, err := v5.Load[float32](*size, 80, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	case "v11":
+		mm, err := v11.Load[float32](*size, 80, *weights)
 		if err != nil {
 			fail(err)
 		}

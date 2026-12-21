@@ -166,22 +166,61 @@ type Detect[T gotorch.DType] struct {
 }
 
 // NewDetect builds the head over per-level input channels and strides.
-// Branch layout matches the legacy ultralytics checkpoint: cv2/cv3 are
-// ModuleLists of Sequential(Conv,Conv,Conv2d).
-func NewDetect[T gotorch.DType](ch []int, nc int, strides []int) (*Detect[T], error) {
+// dw selects the v11-style cv3 branch (DWConv+Conv pairs instead of two
+// plain Convs); the box branch (cv2) is identical either way, matching the
+// official checkpoints.
+func NewDetect[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Detect[T], error) {
 	d := &Detect[T]{nc: nc, strides: strides}
 	regMax := 16
 	c2 := max(16, ch[0]/4, regMax*4)
 	c3 := max(ch[0], min(nc, 100))
 
-	build := func(cout, mid int) (*ModuleList[T], error) {
+	build := func(cout, mid int, branchDW bool) (*ModuleList[T], error) {
 		stages := make([]*nn.Sequential[T], len(ch))
 		for i, x := range ch {
-			c1, err := NewConv[T](x, mid, 3, 1, 1, true)
+			var head, tail nn.Forwarder[T]
+			var err error
+			if branchDW {
+				var d1 *Conv[T]
+				d1, err = NewDWConv[T](x, x, 3, 1, 1, true)
+				if err != nil {
+					return nil, err
+				}
+				head, err = NewConv[T](x, mid, 1, 1, 0, true)
+				if err != nil {
+					return nil, err
+				}
+				d2, err := NewDWConv[T](mid, mid, 3, 1, 1, true)
+				if err != nil {
+					return nil, err
+				}
+				tail, err = NewConv[T](mid, mid, 1, 1, 0, true)
+				if err != nil {
+					return nil, err
+				}
+				inner2, err := nn.NewSequential[T](d2, tail)
+				if err != nil {
+					return nil, err
+				}
+				inner1, err := nn.NewSequential[T](d1, head)
+				if err != nil {
+					return nil, err
+				}
+				last, err := nn.NewConv2d[T](mid, cout, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, true, 1)
+				if err != nil {
+					return nil, err
+				}
+				stages[i], err = nn.NewSequential[T](inner1, inner2, last)
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+			head, err = NewConv[T](x, mid, 3, 1, 1, true)
 			if err != nil {
 				return nil, err
 			}
-			c2b, err := NewConv[T](mid, mid, 3, 1, 1, true)
+			tail, err = NewConv[T](mid, mid, 3, 1, 1, true)
 			if err != nil {
 				return nil, err
 			}
@@ -189,19 +228,18 @@ func NewDetect[T gotorch.DType](ch []int, nc int, strides []int) (*Detect[T], er
 			if err != nil {
 				return nil, err
 			}
-			seq, err := nn.NewSequential[T](c1, c2b, last)
+			stages[i], err = nn.NewSequential[T](head, tail, last)
 			if err != nil {
 				return nil, err
 			}
-			stages[i] = seq
 		}
 		return NewModuleList[T](stages)
 	}
 	var err error
-	if d.cv2, err = build(4*regMax, c2); err != nil {
+	if d.cv2, err = build(4*regMax, c2, false); err != nil { // box branch stays legacy
 		return nil, err
 	}
-	if d.cv3, err = build(nc, c3); err != nil {
+	if d.cv3, err = build(nc, c3, dw); err != nil {
 		return nil, err
 	}
 	if d.dfl, err = NewDFL[T](regMax); err != nil {

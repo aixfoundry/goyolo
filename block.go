@@ -16,11 +16,18 @@ type Bottleneck[T gotorch.DType] struct {
 
 // NewBottleneck builds cv1→cv2 (both s1 SiLU, e=1.0 like the v8/v5 calls).
 func NewBottleneck[T gotorch.DType](c1, c2, k1, k2 int, shortcut bool) (*Bottleneck[T], error) {
-	cv1, err := NewConv[T](c1, c2, k1, 1, k1/2, true)
+	return NewBottleneckE[T](c1, c2, k1, k2, 1.0, shortcut)
+}
+
+// NewBottleneckE builds the bottleneck with a custom width ratio (v11's C3k2
+// uses the Bottleneck default e=0.5; v8's C2f passes e=1.0).
+func NewBottleneckE[T gotorch.DType](c1, c2, k1, k2 int, e float64, shortcut bool) (*Bottleneck[T], error) {
+	hidden := int(float64(c2) * e)
+	cv1, err := NewConv[T](c1, hidden, k1, 1, k1/2, true)
 	if err != nil {
 		return nil, err
 	}
-	cv2, err := NewConv[T](c2, c2, k2, 1, k2/2, true)
+	cv2, err := NewConv[T](hidden, c2, k2, 1, k2/2, true)
 	if err != nil {
 		return nil, err
 	}
@@ -53,18 +60,31 @@ func (b *Bottleneck[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error
 	return x.Add(y)
 }
 
-// C2f is the ultralytics C2f CSP block: split cv1 output, thread through n
-// bottlenecks, concat everything, project with cv2.
-type C2f[T gotorch.DType] struct {
+// C3k2 is the ultralytics CSP block family (v8's C2f and v11's C3k2 are the
+// same graph; only the inner blocks and width ratio differ): split cv1
+// output, thread through n inner blocks, concat everything, project with
+// cv2. Inner blocks are Bottlenecks (c3k=false, v8/v5) or C3k composites
+// (c3k=true, v11 wide rows).
+type C3k2[T gotorch.DType] struct {
 	nn.Module[T]
 	cv1, cv2 *Conv[T]
-	botts    []*Bottleneck[T]
+	items    []nn.Forwarder[T]
 	seq      *nn.Sequential[T]
 }
 
-// NewC2f builds the block; n is the depth-scaled repeat count.
-func NewC2f[T gotorch.DType](c1, c2, n int, shortcut bool) (*C2f[T], error) {
-	hidden := c2 / 2 // e=0.5
+// NewC2f builds the v8 C2f (plain full-width bottlenecks e=1.0).
+func NewC2f[T gotorch.DType](c1, c2, n int, shortcut bool) (*C3k2[T], error) {
+	return newC3k2[T](c1, c2, n, false, 0.5, 1.0, shortcut)
+}
+
+// NewC3k2 builds the v11 block; the plain-bottleneck path uses the
+// Bottleneck default e=0.5 (n-size checkpoints), c3k rows embed C3k items.
+func NewC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e float64, shortcut bool) (*C3k2[T], error) {
+	return newC3k2[T](c1, c2, n, c3k, e, 0.5, shortcut)
+}
+
+func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut bool) (*C3k2[T], error) {
+	hidden := int(float64(c2) * e)
 	cv1, err := NewConv[T](c1, 2*hidden, 1, 1, 0, true)
 	if err != nil {
 		return nil, err
@@ -73,15 +93,20 @@ func NewC2f[T gotorch.DType](c1, c2, n int, shortcut bool) (*C2f[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &C2f[T]{cv1: cv1, cv2: cv2}
+	b := &C3k2[T]{cv1: cv1, cv2: cv2}
 	stages := make([]nn.Forwarder[T], n)
 	for i := range n {
-		bn, err := NewBottleneck[T](hidden, hidden, 3, 3, shortcut)
+		var item nn.Forwarder[T]
+		if c3k {
+			item, err = NewC3k[T](hidden, hidden, 2, shortcut)
+		} else {
+			item, err = NewBottleneckE[T](hidden, hidden, 3, 3, be, shortcut)
+		}
 		if err != nil {
 			return nil, err
 		}
-		b.botts = append(b.botts, bn)
-		stages[i] = bn
+		b.items = append(b.items, item)
+		stages[i] = item
 	}
 	b.seq, err = nn.NewSequential[T](stages...)
 	if err != nil {
@@ -100,10 +125,10 @@ func NewC2f[T gotorch.DType](c1, c2, n int, shortcut bool) (*C2f[T], error) {
 }
 
 // Mod exposes the embedded module base for registration.
-func (b *C2f[T]) Mod() *nn.Module[T] { return &b.Module }
+func (b *C3k2[T]) Mod() *nn.Module[T] { return &b.Module }
 
-// Forward threads the cv1 halves through the bottlenecks and projects.
-func (b *C2f[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+// Forward threads the cv1 halves through the inner blocks and projects.
+func (b *C3k2[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	halves, err := nn.Call[T](b.cv1, x)
 	if err != nil {
 		return nil, err
@@ -113,8 +138,8 @@ func (b *C2f[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		return nil, err
 	}
 	ys := []*gotorch.Tensor[T]{parts[0], parts[1]}
-	for _, bn := range b.botts {
-		y, err := bn.Forward(ys[len(ys)-1])
+	for _, item := range b.items {
+		y, err := item.Forward(ys[len(ys)-1])
 		if err != nil {
 			return nil, err
 		}
@@ -125,6 +150,84 @@ func (b *C2f[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		return nil, err
 	}
 	return nn.Call[T](b.cv2, cat)
+}
+
+// C3k is the v11 inner composite: a C3 graph whose branches chain n
+// 3×3 bottlenecks. Registered as cv1/cv2/cv3/m like the checkpoint.
+type C3k[T gotorch.DType] struct {
+	nn.Module[T]
+	cv1, cv2, cv3 *Conv[T]
+	botts         []*Bottleneck[T]
+}
+
+// NewC3k builds the block.
+func NewC3k[T gotorch.DType](c1, c2, n int, shortcut bool) (*C3k[T], error) {
+	hidden := c2 / 2
+	cv1, err := NewConv[T](c1, hidden, 1, 1, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	cv2, err := NewConv[T](c1, hidden, 1, 1, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	cv3, err := NewConv[T](2*hidden, c2, 1, 1, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	c := &C3k[T]{cv1: cv1, cv2: cv2, cv3: cv3}
+	stages := make([]nn.Forwarder[T], n)
+	for i := range n {
+		bn, err := NewBottleneck[T](hidden, hidden, 3, 3, shortcut)
+		if err != nil {
+			return nil, err
+		}
+		c.botts = append(c.botts, bn)
+		stages[i] = bn
+	}
+	seq, err := nn.NewSequential[T](stages...)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("cv1", &cv1.Module); err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("cv2", &cv2.Module); err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("cv3", &cv3.Module); err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("m", &seq.Module); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Mod exposes the embedded module base for registration.
+func (c *C3k[T]) Mod() *nn.Module[T] { return &c.Module }
+
+// Forward runs cv3(cat(m(cv1(x)), cv2(x))).
+func (c *C3k[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	y1, err := nn.Call[T](c.cv1, x)
+	if err != nil {
+		return nil, err
+	}
+	y2, err := nn.Call[T](c.cv2, x)
+	if err != nil {
+		return nil, err
+	}
+	for _, bn := range c.botts {
+		y1, err = bn.Forward(y1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cat, err := y1.Cat([]*gotorch.Tensor[T]{y2}, 1)
+	if err != nil {
+		return nil, err
+	}
+	return nn.Call[T](c.cv3, cat)
 }
 
 // C3 is the ultralytics v5-family CSP block: cv1/cv2 projections, n chained

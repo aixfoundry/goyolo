@@ -151,7 +151,7 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 			ch21 = ch
 		}
 	}
-	det, err := goyolo.NewDetect[T]([]int{ch15, ch18, ch21}, nc, []int{8, 16, 32})
+	det, err := goyolo.NewDetect[T]([]int{ch15, ch18, ch21}, nc, []int{8, 16, 32}, false)
 	if err != nil {
 		return nil, err
 	}
