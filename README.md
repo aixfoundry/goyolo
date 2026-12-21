@@ -15,6 +15,8 @@ v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加
 v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权重加载
 v6/              # YOLOv6-n（meituan 0.4.0：EfficientRep 部署融合 + Rep-BiFPAN +
                  # 解耦头；真权重 parity + PyTorch 检测配对）
+v7/              # YOLOv7（WongKinYiu v0.1：E-ELAN 表驱动装配 + SPPCSPC +
+                 # RepConv 融合 + anchor 头；真权重 parity + PyTorch 检测配对）
 v9/              # YOLOv9-t（ELAN-GELAN：RepNCSPELAN4 + AConv + SPPELAN）装配 + 权重加载
 v10/             # YOLOv10（SCDown + C2fCIB/CIB + PSA + one2one light head）装配 + 权重加载
 v12/             # YOLO12 n/s/m/l/x（A2C2f 面注意力：AAttn/ABlock + C3k 阶段）装配 + 权重加载
@@ -27,7 +29,7 @@ v2/              # YOLOv2（darknet-19 + [reorg] passthrough + [region] 解码�
 cmd/yolo/        # CLI：单图推理 + 计时（-model v8/v5/v11/v3 用 safetensors，
                  # -model v1/v2 直接吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
-tools/           # export_weights.py / eval_map.py / make_v1+v2_weights.py / export_v1+v2+v4+v6_golden.py
+tools/           # export_weights.py / eval_map.py / make_v1+v2_weights.py / export_v1+v2+v4+v6+v7_golden.py
 ```
 
 块与参数命名镜像 ultralytics 检查点（`0.conv.weight`、`22.cv2.0.0.conv.weight`），
@@ -63,17 +65,19 @@ go run ./cmd/yolo -model v4 -weights testdata/yolov4.weights -image dog.jpg
 # dog 0.979 / bicycle 0.943 / truck 0.937 —— 与 darknet 二进制一致
 ```
 
-YOLOv9-t / YOLOv10 / YOLO12 / YOLOv6-n（权重导出后）：
+YOLOv9-t / YOLOv10 / YOLO12 / YOLOv6-n / YOLOv7（权重导出后）：
 
 ```bash
 python3 tools/export_weights.py testdata/yolov9t.pt
 python3 tools/export_weights.py yolov10n.pt
 python3 tools/export_weights.py testdata/yolov12n.pt
 python3 tools/export_v6_golden.py -w testdata/yolov6n.pt   # 需 meituan/YOLOv6 在 sys.path
+python3 tools/export_v7_golden.py -w testdata/yolov7.pt    # 需 WongKinYiu/yolov7 在 sys.path
 go run ./cmd/yolo -model v9  -weights testdata/yolov9t.safetensors  -image bus.jpg
 go run ./cmd/yolo -model v10 -weights yolov10n.safetensors          -image bus.jpg
 go run ./cmd/yolo -model v12 -weights testdata/yolov12n.safetensors -image bus.jpg
 go run ./cmd/yolo -model v6  -weights testdata/yolov6n.safetensors  -image bus.jpg
+go run ./cmd/yolo -model v7  -weights testdata/yolov7.safetensors   -image bus.jpg
 ```
 
 权重下载（官方源已下线，走 Wayback Machine 快照）：
@@ -107,7 +111,7 @@ go test ./...
 - `TestDogJpgDarknetParity`（v1/v2/v4）：端到端检测 parity，与**本机编译的 darknet
   二进制**对照：darknet letterbox 预处理 → 前向 → region/detection 解码 → per-class
   NMS，检测框按类别 + 中心距配对。
-- `TestBusJpgParity`（v6/v8/v9/v10/v12）：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，
+- `TestBusJpgParity`（v6/v7/v8/v9/v10/v12）：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，
   与 ultralytics 的预测框配对（分数 ≤0.02、框 ≤5px）。resize 核差异（cv2 vs x/image）
   会让贴着 conf 阈值的检测略有出入，属预期。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
