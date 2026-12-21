@@ -36,7 +36,7 @@ with open(out, "wb") as f:
         f.write((rng.standard_normal(out_c, dtype=np.float32) * 0.02).tobytes())      # mean
         f.write((0.5 + np.abs(rng.standard_normal(out_c, dtype=np.float32))).tobytes())  # var > 0
         f.write((rng.standard_normal(cin * out_c * k * k, dtype=np.float32) * 0.05).tobytes())
-        total += 5 * out_c + cin * out_c * k * k
+        total += 4 * out_c + cin * out_c * k * k
         cin = out_c
     n = LOCAL_LOC * LOCAL_C + LOCAL_LOC * LOCAL_C * LOCAL_K * LOCAL_K * LOCAL_IN
     blk = rng.standard_normal(n, dtype=np.float32) * 0.05

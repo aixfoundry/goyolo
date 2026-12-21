@@ -13,9 +13,12 @@ v8/              # YOLOv8 n/s/m/l/x 装配 + 权重加载
 v5/              # YOLOv5 n/s/m/l/x（u 变体，anchor-free 头）装配 + 权重加载
 v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加载
 v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权重加载
-v1/              # YOLOv1（darknet cfg 转写；24 conv + [local] + connected）
-v2/              # YOLOv2（darknet-19 + [reorg] passthrough + [region] 解码）
-cmd/yolo/        # CLI：单图推理 + 计时
+v1/              # YOLOv1（darknet cfg 转写；24 conv + [local] + connected；
+                 # 真权重 parity + 与 darknet 二进制的检测配对）
+v2/              # YOLOv2（darknet-19 + [reorg] passthrough + [region] 解码；
+                 # 真权重 parity + 与 darknet 二进制的检测配对）
+cmd/yolo/        # CLI：单图推理 + 计时（-model v8/v5/v11/v3 用 safetensors，
+                 # -model v1/v2 直接吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 tools/           # export_weights.py / eval_map.py / make_v1+v2_weights.py / export_v1+v2_golden.py
 ```
@@ -37,6 +40,30 @@ go run ./cmd/yolo -weights yolov8n.safetensors -image bus.jpg
 （固定输入 + 逐层输出，数值 parity 参照）、`meta.json`（类别名与 strides）。
 这些文件不入库（.gitignore），由脚本再生。
 
+### darknet 时代的权重（v1 / v2）
+
+`-model v1` / `-model v2` 直接消费 darknet `.weights` 文件，走 darknet 自己的
+letterbox 预处理、region/detection 解码与 per-class NMS：
+
+```bash
+go run ./cmd/yolo -model v2 -weights testdata/yolov2-voc.weights -image dog.jpg
+# dog 0.908 / car 0.866 / bicycle 0.819 —— 与 darknet 二进制一致
+```
+
+权重下载（官方源已下线，走 Wayback Machine 快照）：
+
+```bash
+curl -o testdata/yolov1.weights    "https://web.archive.org/web/20190802230442id_/https://pjreddie.com/media/files/yolov1.weights"
+curl -o testdata/yolov2-voc.weights "https://web.archive.org/web/20190425185353id_/https://pjreddie.com/media/files/yolov2-voc.weights"
+```
+
+### CPU 推理速度（dog.jpg，单线程，本机参照）
+
+| 实现 | v1 (448) | v2 (416) |
+|---|---|---|
+| darknet (C, -Ofast) | 2.89s | 1.96s |
+| goyolo (纯 Go) | 2.69s | 2.04s |
+
 ## 测试
 
 ```bash
@@ -46,8 +73,14 @@ go test ./...
 - `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n` / `TestGoldenV3u` / `TestGoldenV1` / `TestGoldenV2`：
   数值 parity 门禁。逐层对照 ultralytics（或独立 torch 转写）输出，torch.testing 风格
   allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核实现间无法逐位一致）。
-  v1/v2 因官方权重源失效，parity 用 tools/make_v1_weights.py、make_v2_weights.py 的合成 darknet 格式权重
+  v1/v2 用 tools/make_v1_weights.py、make_v2_weights.py 的合成 darknet 格式权重
   （结构完全一致，仅数值随机）。
+- `TestGoldenV1Real` / `TestGoldenV2Real`：同样的门禁跑在**真实的官方 darknet 权重**上
+  （pjreddie.com 已下线，权重取自 Wayback Machine 快照，放入
+  `testdata/yolov1.weights` / `testdata/yolov2-voc.weights` 即启用；文件不入库）。
+- `TestDogJpgDarknetParity`（v1/v2）：端到端检测 parity，与**本机编译的 darknet
+  二进制**对照：darknet letterbox 预处理 → 前向 → region/detection 解码 → per-class
+  NMS，检测框按类别 + 中心距配对。
 - `TestBusJpgParity`：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，与
   ultralytics 的预测框配对（分数 ≤0.02、框 ≤5px）。resize 核差异（cv2 vs x/image）
   会让贴着 conf 阈值的检测略有出入，属预期。

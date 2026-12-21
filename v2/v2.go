@@ -59,6 +59,7 @@ type Model[T gotorch.DType] struct {
 	nn.Module[T]
 	convs []*nn.Conv2d[T]
 	bns   []*nn.BatchNorm2d[T]
+	Debug []*gotorch.Tensor[T] // per-row outputs, populated by Forward
 }
 
 // New builds the architecture (no weights).
@@ -160,7 +161,6 @@ func LoadV2Weights[T gotorch.DType](m *Model[T], path string) error {
 			}
 			bi++
 		}
-		fmt.Fprintf(os.Stderr, "DBG conv%d cur(before w)=%d\n", i, cur)
 		w, err := take(convCin[i] * sp.out * sp.k * sp.k)
 		if err != nil {
 			return err
@@ -232,12 +232,17 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 			if err != nil {
 				return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
 			}
-			if pl.conv >= 0 && pl.conv < len(m.bns) {
+			if pl.conv < len(m.bns) {
 				if y, err = nn.Call[T](m.bns[pl.conv], y); err != nil {
 					return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
 				}
+				out, err = y.LeakyReLU(numV2[T](leakySlope2))
+			} else {
+				// the final 125-filter conv is activation=linear per cfg;
+				// leaky here would squash the region logits and halve
+				// detection scores.
+				out = y
 			}
-			out, err = y.LeakyReLU(numV2[T](leakySlope2))
 		case pl.pool:
 			out, err = y.MaxPool2d([]int{2, 2}, []int{2, 2}, 0, 1)
 		case pl.reorg:
@@ -261,36 +266,39 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 			return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
 		}
 		rows[r] = out
+		m.Debug = append(m.Debug, out)
 		y = out
 	}
 	return y, nil
 }
 
-// reorg transcribes the darknet [reorg] passthrough (reorg_cpu with
-// forward=0) in the channel-interleave order verified bit-exact against
-// darknet by ruiminshen/yolo2-pytorch's checksums:
-// out[b, c*s² + (j%s)*s + (i%s), j/s, i/s] = in[b, c, j, i].
+// reorg transcribes darknet's [reorg] layer exactly as the reference binary
+// runs it: reorg_cpu(net.input, w, h, c, batch, stride, forward=0) writes
+// out[i + w*(j + h*(k + c*b))] = x[w2 + W2*(h2 + H2*(c2 + oc*b))] with
+// c2 = k%oc, off = k/oc, w2 = i*s + off%s, h2 = j*s + off/s. The buffer is
+// calloc'd to the [C*s², H/s, W/s] view size while the loop fills only the
+// [C, H, W] prefix, so the tail stays zero exactly as in darknet.
 func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	b, c, h, w := s[0], s[1], s[2], s[3]
 	stride := 2
+	oc := c / (stride * stride)
+	W2, H2 := w*stride, h*stride
 	in := x.Data()
-	out := make([]T, len(in))
-	oh, ow := h/stride, w/stride
+	out := make([]T, b*(c*stride*stride)*(h/stride)*(w/stride)) // calloc-sized view buffer, zero tail
 	for bb := 0; bb < b; bb++ {
 		for k := 0; k < c; k++ {
+			c2, off := k%oc, k/oc
 			for j := 0; j < h; j++ {
 				for i := 0; i < w; i++ {
-					inIdx := i + w*(j+h*(k+c*bb))
-					outIdx := (bb*c+k*stride*stride+(j%stride)*stride+i%stride)*(oh*ow) + (j/stride)*ow + i/stride
+					outIdx := i + w*(j+h*(k+c*bb))
+					inIdx := (i*stride + off%stride) + W2*((j*stride+off/stride)+H2*(c2+oc*bb))
 					out[outIdx] = in[inIdx]
 				}
 			}
 		}
 	}
-	// the flat buffer is darknet's reorg order; the layer view the conv
-	// consumes is [B, 256, 13, 13] — same memory, reshaped.
-	return gotorch.New(out, b, c*stride*stride, oh, ow)
+	return gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
 }
 
 // Det is one decoded v2 detection in normalized [0,1] image coordinates.
@@ -302,10 +310,12 @@ type Det struct {
 
 func sigmoid[T float32 | float64](v T) T { return 1 / (1 + T(math.Exp(-float64(v)))) }
 
-// DecodeRegion transcribes darknet's get_region_box + class softmax for the
-// raw [B, 125, 13, 13] region tensor: 5 anchors per cell, entry
-// ((n*25 + c)*H + row)*W + col, boxes in normalized image coordinates.
-func DecodeRegion[T float32 | float64](y *gotorch.Tensor[T], confThres float64) []Det {
+// DecodeRegion transcribes darknet's get_region_boxes + class softmax for
+// the raw [B, 125, 13, 13] region tensor: 5 anchors per cell, entry
+// ((n*25 + c)*H + row)*W + col. imW/imH (the source image size) trigger
+// correct_region_boxes — the letterbox inverse mapping darknet applies so
+// boxes come back in normalized source-image coordinates.
+func DecodeRegion[T float32 | float64](y *gotorch.Tensor[T], confThres float64, imW, imH int) []Det {
 	s := y.Shape()
 	b, hw := s[0], s[2]*s[3]
 	w, h := float64(s[3]), float64(s[2])
@@ -346,6 +356,23 @@ func DecodeRegion[T float32 | float64](y *gotorch.Tensor[T], confThres float64) 
 					})
 				}
 			}
+		}
+	}
+	if imW > 0 && imH > 0 {
+		// correct_region_boxes (region_layer.c): map letterboxed net coords
+		// back to source-image coordinates.
+		netW, netH := float64(s[3]*32), float64(s[2]*32)
+		newW, newH := imW, imH
+		if netW/float64(imW) < netH/float64(imH) {
+			newW, newH = int(netW), imH*int(netW)/imW
+		} else {
+			newW, newH = imW*int(netH)/imH, int(netH)
+		}
+		for i := range out {
+			out[i].X = (out[i].X - (netW-float64(newW))/2/netW) / (float64(newW) / netW)
+			out[i].Y = (out[i].Y - (netH-float64(newH))/2/netH) / (float64(newH) / netH)
+			out[i].W *= netW / float64(newW)
+			out[i].H *= netH / float64(newH)
 		}
 	}
 	return out

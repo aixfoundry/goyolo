@@ -12,15 +12,24 @@ import (
 
 // TestGoldenV2 gates the Go v2 transcription against tools/export_v2_golden.py,
 // an independent PyTorch implementation of yolov2-voc.cfg consuming the same
-// synthetic darknet weight file (structural parity: weight order, reorg
-// interleave, shapes and math). The final output flows through the reorg +
-// route concat, so a reorg-interleave bug corrupts it and fails this gate.
+// darknet weight file (structural parity: weight order, reorg interleave,
+// shapes and math). The final output flows through the reorg + route concat,
+// so a reorg-interleave bug corrupts it and fails this gate.
 func TestGoldenV2(t *testing.T) {
+	runGolden(t, "../testdata/yolov2-voc_synth.weights", "../testdata/yolov2_golden.safetensors")
+}
+
+// TestGoldenV2Real runs the gate against the real darknet yolov2-voc weights
+// (Wayback Machine archive of pjreddie.com); skipped when absent.
+func TestGoldenV2Real(t *testing.T) {
+	runGolden(t, "../testdata/yolov2-voc.weights", "../testdata/yolov2_real_golden.safetensors")
+}
+
+func runGolden(t *testing.T, weightsPath, goldenPath string) {
+	t.Helper()
 	const (
-		weightsPath = "../testdata/yolov2-voc_synth.weights"
-		goldenPath  = "../testdata/yolov2_golden.safetensors"
-		atol        = 1e-2
-		rtol        = 2e-2
+		atol = 1e-2
+		rtol = 2e-2
 	)
 	if _, err := os.Stat(weightsPath); err != nil {
 		t.Skipf("weights missing (%v); run tools/make_v2_weights.py", err)
@@ -50,7 +59,7 @@ func TestGoldenV2(t *testing.T) {
 		t.Errorf("output allclose violations %.4f%% (max abs %g)", r*100, maxAbsDiff(y, wantOut))
 	}
 	if !t.Failed() {
-		t.Logf("v2 golden parity OK (output atol=%g rtol=%g)", atol, rtol)
+		t.Logf("v2 golden parity OK (%s, output atol=%g rtol=%g)", weightsPath, atol, rtol)
 	}
 }
 
@@ -61,7 +70,8 @@ func violationRate(a, b *gotorch.Tensor[float32], atol, rtol float64) float64 {
 	ad, bd := a.Data(), b.Data()
 	bad := 0
 	for i := range ad {
-		if math.Abs(float64(ad[i]-bd[i])) > atol+rtol*math.Abs(float64(bd[i])) {
+		if math.IsNaN(float64(ad[i])) || math.IsNaN(float64(bd[i])) ||
+			math.Abs(float64(ad[i]-bd[i])) > atol+rtol*math.Abs(float64(bd[i])) {
 			bad++
 		}
 	}

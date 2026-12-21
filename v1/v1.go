@@ -29,7 +29,7 @@ const (
 	localIn     = 1024
 	localC      = 256
 	fcIn        = 12544 // 7*7*256
-	fcOut       = 1715  // 7*7*(20+3*5)
+	classes     = 20    // [detection] classes (VOC)
 	leakySlope  = 0.1
 	localKernel = 3
 )
@@ -46,8 +46,10 @@ type Model[T gotorch.DType] struct {
 	Debug     []*gotorch.Tensor[T] // post-pool conv-block outputs, populated by Forward
 }
 
-// New builds the architecture (no weights).
-func New[T gotorch.DType]() (*Model[T], error) {
+// New builds the architecture (no weights). numBoxes is the [detection]
+// num: the released yolov1.weights was trained with 2, repo cfg/yolov1.cfg
+// says 3.
+func New[T gotorch.DType](numBoxes int) (*Model[T], error) {
 	m := &Model[T]{}
 	cin := 3
 	for i, sp := range convTable {
@@ -78,7 +80,7 @@ func New[T gotorch.DType]() (*Model[T], error) {
 	if err := m.RegisterParameter("local.bias", m.localBias); err != nil {
 		return nil, err
 	}
-	fc, err := nn.NewLinear[T](fcIn, fcOut, true)
+	fc, err := nn.NewLinear[T](fcIn, localLocs*(classes+numBoxes*5), true)
 	if err != nil {
 		return nil, fmt.Errorf("goyolo/v1: fc: %w", err)
 	}
@@ -224,6 +226,7 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 		return err
 	}
 	// [connected]: biases then weights; darknet stores [out, in] = Linear layout.
+	fcOut := m.fc.Weight().Shape()[0]
 	fb, err := take(fcOut)
 	if err != nil {
 		return err
@@ -327,4 +330,53 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	}
 	m.Debug = append(m.Debug, flat) // fc input, for golden drill-down
 	return nn.Call[T](m.fc, flat)
+}
+
+// Det is one decoded v1 detection in normalized image coordinates (darknet
+// box semantics: center x/y).
+type Det struct {
+	X, Y, W, H float64
+	Class      int
+	Score      float64
+}
+
+// DecodeDetection transcribes darknet's 2016 get_detection_boxes for the raw
+// [B, 49*(20+num*5)] prediction: segment layout (classes | box confidences |
+// coords), linear x/y, squared w/h (cfg sqrt=1), plain class probs (cfg
+// softmax=0) scaled by the per-box objectness.
+func DecodeDetection[T float32 | float64](y *gotorch.Tensor[T], numBoxes int, confThres float64) []Det {
+	s := y.Shape()
+	locs := 7 * 7
+	offConf := locs * classes
+	offBox := locs * (classes + numBoxes)
+	d := y.Data()
+	var out []Det
+	for bb := 0; bb < s[0]; bb++ {
+		base := bb * s[1]
+		for i := 0; i < locs; i++ {
+			row, col := i/7, i%7
+			for n := 0; n < numBoxes; n++ {
+				conf := float64(d[base+offConf+i*numBoxes+n])
+				xy := func(k int) float64 { return float64(d[base+offBox+(i*numBoxes+n)*4+k]) }
+				best, bestScore := 0, confThres
+				for c := 0; c < classes; c++ {
+					if sc := conf * float64(d[base+i*classes+c]); sc > bestScore {
+						bestScore, best = sc, c
+					}
+				}
+				if bestScore <= confThres {
+					continue
+				}
+				out = append(out, Det{
+					X:     (xy(0) + float64(col)) / 7,
+					Y:     (xy(1) + float64(row)) / 7,
+					W:     xy(2) * xy(2),
+					H:     xy(3) * xy(3),
+					Class: best,
+					Score: bestScore,
+				})
+			}
+		}
+	}
+	return out
 }

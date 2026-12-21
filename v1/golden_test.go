@@ -15,11 +15,25 @@ import (
 // (synthetic) darknet weight file. Structural parity: any weight-order,
 // shape or math drift blows past the tolerances.
 func TestGoldenV1(t *testing.T) {
+	runGolden(t, "../testdata/yolov1_synth.weights", "../testdata/yolov1_golden.safetensors")
+}
+
+// TestGoldenV1Real runs the gate against the real darknet yolov1 weights
+// (Wayback Machine archive of pjreddie.com); skipped when absent.
+func TestGoldenV1Real(t *testing.T) {
+	runGoldenN(t, 3, "../testdata/yolov1.weights", "../testdata/yolov1_real_golden.safetensors")
+}
+
+func runGolden(t *testing.T, weightsPath, goldenPath string) {
+	t.Helper()
+	runGoldenN(t, 3, weightsPath, goldenPath)
+}
+
+func runGoldenN(t *testing.T, numBoxes int, weightsPath, goldenPath string) {
+	t.Helper()
 	const (
-		weightsPath = "../testdata/yolov1_synth.weights"
-		goldenPath  = "../testdata/yolov1_golden.safetensors"
-		atol        = 1e-2
-		rtol        = 2e-2
+		atol = 1e-2
+		rtol = 2e-2
 		// v1's local layer (9216-term dots) and fc (12544-term) amplify fp32
 		// kernel-ordering noise far more than the conv-only gates; semantic
 		// drift shows up at the 99% level, so 0.2% leaves wide margin.
@@ -35,7 +49,7 @@ func TestGoldenV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := New[float32]()
+	m, err := New[float32](numBoxes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +67,7 @@ func TestGoldenV1(t *testing.T) {
 		t.Errorf("output allclose violations %.4f%% (max abs %g)", r*100, maxAbsDiff(y, wantOut))
 	}
 	if !t.Failed() {
-		t.Logf("v1 golden parity OK (output atol=%g rtol=%g)", atol, rtol)
+		t.Logf("v1 golden parity OK (%s, output atol=%g rtol=%g)", weightsPath, atol, rtol)
 	}
 }
 
@@ -64,7 +78,8 @@ func violationRate(a, b *gotorch.Tensor[float32], atol, rtol float64) float64 {
 	ad, bd := a.Data(), b.Data()
 	bad := 0
 	for i := range ad {
-		if math.Abs(float64(ad[i]-bd[i])) > atol+rtol*math.Abs(float64(bd[i])) {
+		if math.IsNaN(float64(ad[i])) || math.IsNaN(float64(bd[i])) ||
+			math.Abs(float64(ad[i]-bd[i])) > atol+rtol*math.Abs(float64(bd[i])) {
 			bad++
 		}
 	}

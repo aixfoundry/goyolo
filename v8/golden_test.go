@@ -76,7 +76,8 @@ func violationRate(a, b *gotorch.Tensor[float32], atol, rtol float64) float64 {
 	ad, bd := a.Data(), b.Data()
 	bad := 0
 	for i := range ad {
-		if math.Abs(float64(ad[i]-bd[i])) > atol+rtol*math.Abs(float64(bd[i])) {
+		if math.IsNaN(float64(ad[i])) || math.IsNaN(float64(bd[i])) ||
+			math.Abs(float64(ad[i]-bd[i])) > atol+rtol*math.Abs(float64(bd[i])) {
 			bad++
 		}
 	}

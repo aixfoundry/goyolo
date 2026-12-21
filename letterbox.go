@@ -61,22 +61,39 @@ func LoadImageTensor(path string, imgsz int) (*gotorch.Tensor[float32], Letterbo
 	// from cv2 INTER_LINEAR, which shifts real-image scores by ~0.01.
 	draw.ApproxBiLinear.Scale(model, image.Rect(int(lb.PadX), int(lb.PadY), int(lb.PadX)+nw, int(lb.PadY)+nh), src, sb, draw.Over, nil)
 
+	t, err := chwTensor(model, lb.ModelW, lb.ModelH)
+	if err != nil {
+		return nil, Letterbox{}, err
+	}
+	return t, lb, nil
+}
+
+// LoadImageStretch decodes an image and stretches it to exactly w×h like
+// darknet's detector test (resize_image, no letterbox), returning the
+// [1,3,H,W] RGB/255 CHW input.
+func LoadImageStretch(path string, w, h int) (*gotorch.Tensor[float32], error) {
+	src, err := loadImage(path)
+	if err != nil {
+		return nil, err
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.BiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+	return chwTensor(dst, w, h)
+}
+
+func chwTensor(m *image.RGBA, w, h int) (*gotorch.Tensor[float32], error) {
 	plane := func(c int) []float32 {
-		buf := make([]float32, lb.ModelW*lb.ModelH)
-		for y := range lb.ModelH {
-			for x := range lb.ModelW {
-				off := model.PixOffset(x, y)
-				buf[y*lb.ModelW+x] = float32(model.Pix[off+c]) / 255
+		buf := make([]float32, w*h)
+		for y := range h {
+			for x := range w {
+				off := m.PixOffset(x, y)
+				buf[y*w+x] = float32(m.Pix[off+c]) / 255
 			}
 		}
 		return buf
 	}
 	chw := append(plane(0), append(plane(1), plane(2)...)...)
-	t, err := gotorch.New(chw, 1, 3, lb.ModelH, lb.ModelW)
-	if err != nil {
-		return nil, Letterbox{}, err
-	}
-	return t, lb, nil
+	return gotorch.New(chw, 1, 3, h, w)
 }
 
 func round(v float64) int { return int(math.Round(v)) }
@@ -102,4 +119,85 @@ func fillGray(m *image.RGBA, v uint8) {
 			m.Pix[off], m.Pix[off+1], m.Pix[off+2], m.Pix[off+3] = v, v, v, 255
 		}
 	}
+}
+
+// LoadImageLetterbox decodes an image and letterboxes it to exactly w×h
+// like darknet's detector test (letterbox_image: aspect-fit embed centered
+// on gray .5, then resize_image's edge-aligned two-pass bilinear — no
+// half-pixel center correction), returning the [1,3,H,W] RGB/255 CHW input.
+func LoadImageLetterbox(path string, w, h int) (*gotorch.Tensor[float32], error) {
+	src, err := loadImage(path)
+	if err != nil {
+		return nil, err
+	}
+	sb := src.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	nw, nh := sw, sh
+	if float64(w)/float64(sw) < float64(h)/float64(sh) {
+		nw, nh = w, sh*w/sw
+	} else {
+		nh, nw = h, sw*h/sh
+	}
+	plane := func(c int) func(x, y int) float32 {
+		return func(x, y int) float32 {
+			r, g, b, _ := src.At(sb.Min.X+x, sb.Min.Y+y).RGBA()
+			return float32([]uint32{r, g, b}[c]>>8) / 255
+		}
+	}
+	// pass 1: horizontal into [nw, sh]; pass 2: vertical into [nw, nh]
+	ws, hs := float32(sw-1)/float32(nw-1), float32(sh-1)/float32(nh-1)
+	part := make([]float32, nw*sh*3)
+	for c := 0; c < 3; c++ {
+		get := plane(c)
+		for y := 0; y < sh; y++ {
+			for x := 0; x < nw; x++ {
+				var v float32
+				if x == nw-1 {
+					v = get(sw-1, y)
+				} else {
+					sx := float32(x) * ws
+					ix := int(sx)
+					dx := sx - float32(ix)
+					v = (1-dx)*get(ix, y) + dx*get(ix+1, y)
+				}
+				part[(c*sh+y)*nw+x] = v
+			}
+		}
+	}
+	out := make([]float32, 3*w*h)
+	for c := 0; c < 3; c++ {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				out[(c*h+y)*w+x] = 0.5 // letterbox_image pads gray .5
+			}
+		}
+		for y := 0; y < nh; y++ {
+			sy := float32(y) * hs
+			iy := int(sy)
+			dy := sy - float32(iy)
+			for x := 0; x < w; x++ {
+				out[(c*h+y)*w+x] = (1 - dy) * part[(c*sh+iy)*nw+x]
+			}
+			if y == nh-1 {
+				continue
+			}
+			for x := 0; x < w; x++ {
+				out[(c*h+y)*w+x] += dy * part[(c*sh+iy+1)*nw+x]
+			}
+		}
+	}
+	// embed centered: darknet writes the resized block at ((w-nw)/2, (h-nh)/2)
+	ox, oy := (w-nw)/2, (h-nh)/2
+	final := make([]float32, 3*w*h)
+	for c := 0; c < 3; c++ {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				final[(c*h+y)*w+x] = 0.5 // letterbox_image pads gray .5
+			}
+		}
+		for y := 0; y < nh; y++ {
+			copy(final[(c*h+oy+y)*w+ox:], out[(c*h+y)*w+ox:(c*h+y)*w+ox+nw])
+		}
+	}
+	return gotorch.New(final, 1, 3, h, w)
 }

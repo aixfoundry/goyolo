@@ -2,7 +2,8 @@
 """Synthesize a format-correct darknet yolov2-voc.weights file (see
 make_v1_weights.py for the rationale — the official download is dead).
 
-Usage: python3 tools/make_v2_weights.py [out]
+Each BN conv writes the structured darknet block (biases, scales, running
+mean, running variance > 0, weights); the final 125-filter conv is linear.
 """
 import struct
 import sys
@@ -29,8 +30,16 @@ with open(out, "wb") as f:
     f.write(struct.pack("<3ii", 0, 1, 0, 1))
     for i, (out_c, k, _) in enumerate(CONVS):
         last = i == len(CONVS) - 1
-        n = out_c + CIN[i] * out_c * k * k if last else 4 * out_c + CIN[i] * out_c * k * k
-        f.write((rng.standard_normal(n, dtype=np.float32) * 0.05).tobytes())
-        total += n
-        cin = out_c
+        cin = CIN[i]
+        if last:
+            f.write((rng.standard_normal(out_c, dtype=np.float32) * 0.05).tobytes())  # biases
+            f.write((rng.standard_normal(cin * out_c * k * k, dtype=np.float32) * 0.05).tobytes())
+            total += out_c + cin * out_c * k * k
+        else:
+            f.write((rng.standard_normal(out_c, dtype=np.float32) * 0.02).tobytes())      # biases
+            f.write((1 + rng.standard_normal(out_c, dtype=np.float32) * 0.02).tobytes())  # scales ~ 1
+            f.write((rng.standard_normal(out_c, dtype=np.float32) * 0.02).tobytes())      # mean
+            f.write((0.5 + np.abs(rng.standard_normal(out_c, dtype=np.float32))).tobytes())  # var > 0
+            f.write((rng.standard_normal(cin * out_c * k * k, dtype=np.float32) * 0.05).tobytes())
+            total += 4 * out_c + cin * out_c * k * k
 print(f"{out}: {total} floats, header 16 bytes")

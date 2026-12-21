@@ -25,7 +25,7 @@ CONVS = [
 ]
 POOL_AFTER = {0, 1, 5, 15}
 LOCAL_LOC, LOCAL_C, LOCAL_K, LOCAL_IN = 49, 256, 3, 1024
-FC_IN, FC_OUT = 12544, 1715
+FC_IN = 12544
 
 
 def local_layer(x, w, cur):
@@ -43,10 +43,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-w", required=True)
     ap.add_argument("-o", required=True)
+    ap.add_argument("-num", type=int, default=3, help="[detection] num: 3 for repo cfg, 2 for released weights")
     args = ap.parse_args()
 
     raw = np.fromfile(args.w, dtype=np.float32)
-    w = raw[4:].copy()  # skip the 16-byte header (3 int32 + int32 seen)
+    major, minor = (int(v) for v in raw[:2].view(np.int32))  # version fields are int32
+    skip = 5 if (major * 10 + minor >= 2 and major < 1000 and minor < 1000) else 4  # seen is size_t on >=0.2
+    w = raw[skip:].copy()
 
     torch.manual_seed(42)
     x = torch.randn(1, 3, 448, 448)
@@ -71,6 +74,7 @@ def main():
         cin = out_c
     y, cur = local_layer(y, w, cur)
     collect["local"] = y.clone()
+    FC_OUT = 49 * (20 + args.num * 5)
     n = FC_OUT
     fb = torch.from_numpy(w[cur : cur + n].copy()); cur += n
     fw = torch.from_numpy(w[cur : cur + FC_IN * FC_OUT].copy()).reshape(FC_OUT, FC_IN); cur += FC_IN * FC_OUT  # darknet [out, in]

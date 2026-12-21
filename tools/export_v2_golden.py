@@ -46,12 +46,23 @@ REORG_STRIDE = 2
 
 
 def reorg(x):
-    """darknet [reorg] passthrough, checksum-verified order (ruiminshen):
-    out[b, c*4 + (j%2)*2 + (i%2), j//2, i//2] = in[b, c, j, i]."""
+    """darknet [reorg] exactly as the reference binary runs it:
+    reorg_cpu(..., forward=0) writes out[i + w*(j + h*(k + c*b))] =
+    x[w2 + W2*(h2 + H2*(c2 + oc*b))] with c2 = k%oc, off = k//oc,
+    w2 = i*s + off%s, h2 = j*s + off//s; the calloc'd view buffer leaves the
+    tail zero."""
     b, c, h, w = x.shape
-    y = x.view(b, c, h // REORG_STRIDE, REORG_STRIDE, w // REORG_STRIDE, REORG_STRIDE)
-    y = y.permute(0, 1, 4, 3, 2, 5).contiguous()  # [b, c, sw, sh, h2, w2] → off = sw*2 + sh
-    return y.reshape(b, c * REORG_STRIDE * REORG_STRIDE, h // REORG_STRIDE, w // REORG_STRIDE)
+    s_ = REORG_STRIDE
+    oc = c // (s_ * s_)
+    xv = x.view(b, oc, h * s_, w * s_)
+    out = torch.empty(b, c, h, w)
+    jj = torch.arange(h) * s_
+    ii = torch.arange(w) * s_
+    for off in range(s_ * s_):
+        out[:, off * oc : (off + 1) * oc] = xv[:, :, jj + off // s_][:, :, :, ii + off % s_]
+    n = b * (h // s_) * (w // s_) * (c * s_ * s_)
+    flat = torch.cat([out.reshape(b, -1), torch.zeros(b, n - b * c * h * w)], 1)
+    return flat.reshape(b, c * s_ * s_, h // s_, w // s_)
 
 
 def main():
@@ -61,7 +72,9 @@ def main():
     args = ap.parse_args()
 
     raw = np.fromfile(args.w, dtype=np.float32)
-    w = raw[4:].copy()  # skip the 16-byte header (3 int32 + int32 seen)
+    major, minor = (int(v) for v in raw[:2].view(np.int32))  # version fields are int32
+    skip = 5 if (major * 10 + minor >= 2 and major < 1000 and minor < 1000) else 4  # seen is size_t on >=0.2
+    w = raw[skip:].copy()
 
     torch.manual_seed(42)
     x = torch.randn(1, 3, 416, 416)
@@ -80,19 +93,22 @@ def main():
             elif r == 28:
                 y = torch.cat([rows[27], rows[24]], 1)  # route -1,-4
             rows[r] = y
+            collect[f"r{r}"] = y.clone()
             continue
         out_c, k, s, cin = CONVS[r]
-        nw = cin * out_c * k * k
-        weight = torch.from_numpy(w[cur : cur + nw].copy()).reshape(out_c, cin, k, k); cur += nw
-        if r == 30:
-            fb = torch.from_numpy(w[cur : cur + out_c].copy()); cur += out_c
-            y = F.conv2d(y, weight, bias=fb, stride=s, padding=k // 2)
-            rows[r] = y
-            continue
         biases = torch.from_numpy(w[cur : cur + out_c].copy()); cur += out_c
+        if r == 30:
+            nw = cin * out_c * k * k
+            weight = torch.from_numpy(w[cur : cur + nw].copy()).reshape(out_c, cin, k, k); cur += nw
+            y = F.conv2d(y, weight, bias=biases, stride=s, padding=k // 2)
+            rows[r] = y
+            collect[f"r{r}"] = y.clone()
+            continue
         scales = torch.from_numpy(w[cur : cur + out_c].copy()); cur += out_c
         mean = torch.from_numpy(w[cur : cur + out_c].copy()); cur += out_c
         var = torch.from_numpy(w[cur : cur + out_c].copy()); cur += out_c
+        nw = cin * out_c * k * k
+        weight = torch.from_numpy(w[cur : cur + nw].copy()).reshape(out_c, cin, k, k); cur += nw
         y = F.conv2d(y, weight, stride=s, padding=k // 2)
         y = F.batch_norm(y, mean, var, weight=scales, bias=biases, training=False, eps=1e-5)
         y = F.leaky_relu(y, 0.1)
@@ -110,6 +126,7 @@ def main():
             y = torch.cat([rows[26], rows[24]], 1)
             collect["fc_in"] = y.clone()
         rows[r] = y
+        collect[f"r{r}"] = y.clone()
     print(f"output: {tuple(y.shape)}")
     collect["output"] = y
     save_file({k: v.contiguous() for k, v in collect.items()}, args.o)
