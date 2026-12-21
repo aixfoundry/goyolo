@@ -46,16 +46,12 @@ REORG_STRIDE = 2
 
 
 def reorg(x):
-    """darknet reorg_cpu: out[b, k%oc, j*s+off/s, i*s+off%s] = in[b, k, j, i]."""
+    """darknet [reorg] passthrough, checksum-verified order (ruiminshen):
+    out[b, c*4 + (j%2)*2 + (i%2), j//2, i//2] = in[b, c, j, i]."""
     b, c, h, w = x.shape
-    oc = c // (REORG_STRIDE * REORG_STRIDE)
-    g = x.reshape(b, REORG_STRIDE * REORG_STRIDE, oc, h, w)  # k = off*oc + c2
-    g = g.permute(0, 2, 1, 3, 4).contiguous()  # [b, oc, off, c2, h, w]
-    out = torch.zeros(b, oc, h * REORG_STRIDE, w * REORG_STRIDE, dtype=x.dtype)  # [oc, hs, ws] flat = darknet order
-    for off in range(REORG_STRIDE * REORG_STRIDE):
-        offh, offw = off // REORG_STRIDE, off % REORG_STRIDE
-        out[:, :, offh::REORG_STRIDE, offw::REORG_STRIDE] = g[:, :, off, :, :]
-    return out.contiguous().view(b, c * REORG_STRIDE * REORG_STRIDE, h // REORG_STRIDE, w // REORG_STRIDE)
+    y = x.view(b, c, h // REORG_STRIDE, REORG_STRIDE, w // REORG_STRIDE, REORG_STRIDE)
+    y = y.permute(0, 1, 4, 3, 2, 5).contiguous()  # [b, c, sw, sh, h2, w2] → off = sw*2 + sh
+    return y.reshape(b, c * REORG_STRIDE * REORG_STRIDE, h // REORG_STRIDE, w // REORG_STRIDE)
 
 
 def main():

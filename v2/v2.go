@@ -266,34 +266,31 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return y, nil
 }
 
-// reorg transcribes darknet reorg_cpu (stride 2) line-for-line:
-// out[b, c2, h2, w2] = in[b, k, j, i] with c2 = k % (c/4), offset = k/(c/4),
-// h2 = j*2 + offset/2, w2 = i*2 + offset%2.
+// reorg transcribes the darknet [reorg] passthrough (reorg_cpu with
+// forward=0) in the channel-interleave order verified bit-exact against
+// darknet by ruiminshen/yolo2-pytorch's checksums:
+// out[b, c*s² + (j%s)*s + (i%s), j/s, i/s] = in[b, c, j, i].
 func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	b, c, h, w := s[0], s[1], s[2], s[3]
 	stride := 2
-	oc := c / (stride * stride)
 	in := x.Data()
 	out := make([]T, len(in))
+	oh, ow := h/stride, w/stride
 	for bb := 0; bb < b; bb++ {
 		for k := 0; k < c; k++ {
-			c2 := k % oc
-			offset := k / oc
 			for j := 0; j < h; j++ {
 				for i := 0; i < w; i++ {
 					inIdx := i + w*(j+h*(k+c*bb))
-					w2 := i*stride + offset%stride
-					h2 := j*stride + offset/stride
-					outIdx := w2 + w*stride*(h2+h*stride*(c2+oc*bb))
+					outIdx := (bb*c+k*stride*stride+(j%stride)*stride+i%stride)*(oh*ow) + (j/stride)*ow + i/stride
 					out[outIdx] = in[inIdx]
 				}
 			}
 		}
 	}
-	// the flat buffer is darknet's [oc, h*stride, w*stride] order; the layer
-	// view the conv consumes is [B, 256, 13, 13] — same memory, reshaped.
-	return gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
+	// the flat buffer is darknet's reorg order; the layer view the conv
+	// consumes is [B, 256, 13, 13] — same memory, reshaped.
+	return gotorch.New(out, b, c*stride*stride, oh, ow)
 }
 
 // Det is one decoded v2 detection in normalized [0,1] image coordinates.
