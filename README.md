@@ -14,9 +14,10 @@ v5/              # YOLOv5 n/s/m/l/x（u 变体，anchor-free 头）装配 + 权�
 v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加载
 v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权重加载
 v1/              # YOLOv1（darknet cfg 转写；24 conv + [local] + connected）
+v2/              # YOLOv2（darknet-19 + [reorg] passthrough + [region] 解码）
 cmd/yolo/        # CLI：单图推理 + 计时
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
-tools/           # export_weights.py / eval_map.py
+tools/           # export_weights.py / eval_map.py / make_v1+v2_weights.py / export_v1+v2_golden.py
 ```
 
 块与参数命名镜像 ultralytics 检查点（`0.conv.weight`、`22.cv2.0.0.conv.weight`），
@@ -42,10 +43,10 @@ go run ./cmd/yolo -weights yolov8n.safetensors -image bus.jpg
 go test ./...
 ```
 
-- `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n` / `TestGoldenV3u` / `TestGoldenV1`：
+- `TestGoldenV8n` / `TestGoldenV5nu` / `TestGoldenYolo11n` / `TestGoldenV3u` / `TestGoldenV1` / `TestGoldenV2`：
   数值 parity 门禁。逐层对照 ultralytics（或独立 torch 转写）输出，torch.testing 风格
   allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核实现间无法逐位一致）。
-  v1 因官方权重源失效，parity 用 tools/make_v1_weights.py 的合成 darknet 格式权重
+  v1/v2 因官方权重源失效，parity 用 tools/make_v1_weights.py、make_v2_weights.py 的合成 darknet 格式权重
   （结构完全一致，仅数值随机）。
 - `TestBusJpgParity`：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，与
   ultralytics 的预测框配对（分数 ≤0.02、框 ≤5px）。resize 核差异（cv2 vs x/image）
