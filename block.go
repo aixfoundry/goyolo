@@ -5,21 +5,22 @@ import (
 	"github.com/aixfoundry/gotorch/nn"
 )
 
-// Bottleneck is the ultralytics Bottleneck: two 3×3 Convs with an optional
-// residual when shapes match and shortcut is requested.
+// Bottleneck is the ultralytics Bottleneck: two Convs with an optional
+// residual when shapes match and shortcut is requested. k1/k2 are the two
+// conv kernels (v8 uses 3,3; v5u's C3 uses 1,3).
 type Bottleneck[T gotorch.DType] struct {
 	nn.Module[T]
 	cv1, cv2 *Conv[T]
 	add      bool
 }
 
-// NewBottleneck builds cv1→cv2 (both 3×3 s1 p1 SiLU, e=1.0 like the v8 calls).
-func NewBottleneck[T gotorch.DType](c1, c2 int, shortcut bool) (*Bottleneck[T], error) {
-	cv1, err := NewConv[T](c1, c2, 3, 1, 1, true)
+// NewBottleneck builds cv1→cv2 (both s1 SiLU, e=1.0 like the v8/v5 calls).
+func NewBottleneck[T gotorch.DType](c1, c2, k1, k2 int, shortcut bool) (*Bottleneck[T], error) {
+	cv1, err := NewConv[T](c1, c2, k1, 1, k1/2, true)
 	if err != nil {
 		return nil, err
 	}
-	cv2, err := NewConv[T](c2, c2, 3, 1, 1, true)
+	cv2, err := NewConv[T](c2, c2, k2, 1, k2/2, true)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,7 @@ func NewC2f[T gotorch.DType](c1, c2, n int, shortcut bool) (*C2f[T], error) {
 	b := &C2f[T]{cv1: cv1, cv2: cv2}
 	stages := make([]nn.Forwarder[T], n)
 	for i := range n {
-		bn, err := NewBottleneck[T](hidden, hidden, shortcut)
+		bn, err := NewBottleneck[T](hidden, hidden, 3, 3, shortcut)
 		if err != nil {
 			return nil, err
 		}
@@ -124,6 +125,85 @@ func (b *C2f[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		return nil, err
 	}
 	return nn.Call[T](b.cv2, cat)
+}
+
+// C3 is the ultralytics v5-family CSP block: cv1/cv2 projections, n chained
+// bottlenecks on the cv1 branch, cv3 fuse. Head variants pass shortcut=false.
+type C3[T gotorch.DType] struct {
+	nn.Module[T]
+	cv1, cv2, cv3 *Conv[T]
+	botts         []*Bottleneck[T]
+	seq           *nn.Sequential[T]
+}
+
+// NewC3 builds the block; n is the depth-scaled repeat count.
+func NewC3[T gotorch.DType](c1, c2, n int, shortcut bool) (*C3[T], error) {
+	hidden := c2 / 2
+	cv1, err := NewConv[T](c1, hidden, 1, 1, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	cv2, err := NewConv[T](c1, hidden, 1, 1, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	cv3, err := NewConv[T](2*hidden, c2, 1, 1, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	c := &C3[T]{cv1: cv1, cv2: cv2, cv3: cv3}
+	stages := make([]nn.Forwarder[T], n)
+	for i := range n {
+		bn, err := NewBottleneck[T](hidden, hidden, 1, 3, shortcut)
+		if err != nil {
+			return nil, err
+		}
+		c.botts = append(c.botts, bn)
+		stages[i] = bn
+	}
+	c.seq, err = nn.NewSequential[T](stages...)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("cv1", &cv1.Module); err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("cv2", &cv2.Module); err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("cv3", &cv3.Module); err != nil {
+		return nil, err
+	}
+	if err := c.RegisterModule("m", &c.seq.Module); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Mod exposes the embedded module base for registration.
+func (c *C3[T]) Mod() *nn.Module[T] { return &c.Module }
+
+// Forward runs cv3(cat(m(cv1(x)), cv2(x))).
+func (c *C3[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	y1, err := nn.Call[T](c.cv1, x)
+	if err != nil {
+		return nil, err
+	}
+	y2, err := nn.Call[T](c.cv2, x)
+	if err != nil {
+		return nil, err
+	}
+	for _, bn := range c.botts {
+		y1, err = bn.Forward(y1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cat, err := y1.Cat([]*gotorch.Tensor[T]{y2}, 1)
+	if err != nil {
+		return nil, err
+	}
+	return nn.Call[T](c.cv3, cat)
 }
 
 // SPPF is the ultralytics Spatial Pyramid Pooling-Fast: cv1, three stacked

@@ -44,7 +44,7 @@ print(f"output: {tuple(y0.shape)}")
 
 save_file(
     {"input": x, "output": y0, **{f"l{i}": v for i, v in outs.items() if hasattr(v, "shape")}},
-    out / "golden.safetensors",
+    out / f"{pt.stem}_golden.safetensors",
 )
 json.dump({"names": m.model.names, "stride": m.model.stride.tolist()}, open(out / "meta.json", "w"))
 print("meta + golden written")

@@ -24,7 +24,7 @@ import (
 func TestGoldenV8n(t *testing.T) {
 	const (
 		weightsPath = "../testdata/yolov8n.safetensors"
-		goldenPath  = "../testdata/golden.safetensors"
+		goldenPath  = "../testdata/yolov8n_golden.safetensors"
 		atol        = 1e-2
 		rtol        = 2e-2
 	)

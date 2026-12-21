@@ -7,11 +7,13 @@ letterbox 预处理在根包 `goyolo`。
 ## 结构
 
 ```
-goyolo/          # 共享块库：Conv/Bottleneck/C2f/SPPF/Detect/DFL、图 runner、
+goyolo/          # 共享块库：Conv/Bottleneck/C2f/C3/SPPF/Detect/DFL、图 runner、
                  # LoadStateTensors（按 ultralytics 参数名加载）、NMS、letterbox
 v8/              # YOLOv8 n/s/m/l/x 装配 + 权重加载
+v5/              # YOLOv5 n/s/m/l/x（u 变体，anchor-free 头）装配 + 权重加载
 cmd/yolo/        # CLI：单图推理 + 计时
-tools/           # export_weights.py：从 ultralytics 检查点导出权重与 golden 数据
+cmd/eval/        # COCO 子集批量推理，导出 COCO results json
+tools/           # export_weights.py / eval_map.py
 ```
 
 块与参数命名镜像 ultralytics 检查点（`0.conv.weight`、`22.cv2.0.0.conv.weight`），
@@ -37,14 +39,31 @@ go run ./cmd/yolo -weights yolov8n.safetensors -image bus.jpg
 go test ./...
 ```
 
-- `TestGoldenV8n`：数值 parity 门禁。逐层对照 ultralytics 输出，torch.testing 风格
-  allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核实现间无法逐位一致）。
+- `TestGoldenV8n` / `TestGoldenV5nu`：数值 parity 门禁。逐层对照 ultralytics 输出，
+  torch.testing 风格 allclose（atol 1e-2 / rtol 2e-2，两种 fp32 卷积核实现间无法逐位一致）。
 - `TestBusJpgParity`：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，与
   ultralytics 的预测框配对（分数 ≤0.02、框 ≤5px）。resize 核差异（cv2 vs x/image）
   会让贴着 conf 阈值的检测略有出入，属预期。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
 
-## 基线速度（batch=1, 640×640, fp32, 同机）
+### mAP parity（300 张 COCO val 子集，conf=0.001/iou=0.7/max_det=300）
+
+| 引擎 | mAP@0.5 | mAP@0.5:0.95 |
+|---|---|---|
+| ultralytics | 0.5736 | 0.4133 |
+| goyolo | 0.5788 | 0.4164 |
+
+差异 ~0.3pp，在 resize 核差异范围内。复现：
+
+```bash
+# 1) 下载子集（标注 zip 的 instances_val2017.json + 前 300 张 val 图）
+# 2) go run ./cmd/eval -weights yolov8n.safetensors -model v8 \
+#      -images testdata/coco/images -anns testdata/coco/instances_val2017.json \
+#      -out testdata/coco/go_v8n_dets.json
+# 3) python3 tools/eval_map.py -anns ... -images ... -go-dets ... -weights yolov8n.pt
+```
+
+## 基线速度（batch=1, 640×640, fp32, 同机, yolov8n）
 
 | 配置 | 延迟 | 相对 |
 |---|---|---|

@@ -1,3 +1,4 @@
 testdata/*.pt
 testdata/*.safetensors
+testdata/coco/
 *.jpg.out.json
