@@ -18,6 +18,7 @@ import (
 	"github.com/aixfoundry/goyolo/v12"
 	"github.com/aixfoundry/goyolo/v2"
 	"github.com/aixfoundry/goyolo/v3"
+	"github.com/aixfoundry/goyolo/v4"
 	"github.com/aixfoundry/goyolo/v5"
 	"github.com/aixfoundry/goyolo/v8"
 	"github.com/aixfoundry/goyolo/v9"
@@ -25,7 +26,7 @@ import (
 
 func main() {
 	weights := flag.String("weights", "testdata/yolov8n.safetensors", "safetensors state file")
-	model := flag.String("model", "v8", "v8, v9, v10, v11, v12, v3, v5 | v1, v2 (darknet weights)")
+	model := flag.String("model", "v8", "v8, v9, v10, v11, v12, v3, v5 | v1, v2, v4 (darknet weights)")
 	image := flag.String("image", "", "input image (jpg/png)")
 	size := flag.String("size", "n", "model size n|s|m|l|x")
 	imgSize := flag.Int("imgsz", 640, "input square size")
@@ -38,7 +39,7 @@ func main() {
 	type forwarder interface {
 		Forward(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 	}
-	if *model == "v1" || *model == "v2" {
+	if *model == "v1" || *model == "v2" || *model == "v4" {
 		runDarknet(*model, *weights, *image, *conf, *iou, *warmup)
 		return
 	}
@@ -142,6 +143,36 @@ func main() {
 func runDarknet(model, weightsPath, imagePath string, conf, iou float64, warmup int) {
 	var names []string
 	switch model {
+	case "v4":
+		names = cocoNames()
+		mm, err := v4.New[float32]("testdata/yolov4.cfg")
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		if err := mm.LoadWeights(weightsPath); err != nil {
+			fail(err)
+		}
+		x, err := goyolo.LoadImageLetterbox(imagePath, 608, 608)
+		if err != nil {
+			fail(err)
+		}
+		for range warmup {
+			if _, err := mm.Forward(x); err != nil {
+				fail(err)
+			}
+		}
+		start := time.Now()
+		if _, err := mm.Forward(x); err != nil {
+			fail(err)
+		}
+		infer := time.Since(start)
+		dets := mm.DecodeYolo(float64(conf), 768, 576)
+		dets = v4.NmsSort(dets, iou)
+		fmt.Printf("inference: %v  detections: %d\n", infer, len(dets))
+		printDets(dets, func(d v4.Det) boxDet {
+			return boxDet{d.X, d.Y, d.W, d.H, d.Score, d.Class}
+		}, names, 768, 576)
 	case "v1":
 		names = vocNames()
 		m, err := v1.New[float32](3) // yolov1.weights + repo cfg: [detection] num=3
@@ -209,6 +240,19 @@ func runDarknet(model, weightsPath, imagePath string, conf, iou float64, warmup 
 			return boxDet{d.X, d.Y, d.W, d.H, d.Score, d.Class}
 		}, names, 768, 576)
 	}
+}
+
+func cocoNames() []string {
+	return []string{"person", "bicycle", "car", "motorbike", "aeroplane", "bus", "train", "truck",
+		"boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird",
+		"cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack",
+		"umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball",
+		"kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket",
+		"bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+		"sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair",
+		"sofa", "pottedplant", "bed", "diningtable", "toilet", "tvmonitor", "laptop", "mouse",
+		"remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator",
+		"book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush"}
 }
 
 func vocNames() []string {

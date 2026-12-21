@@ -16,6 +16,8 @@ v3/              # YOLOv3u（darknet-53 骨架 + anchor-free 头）装配 + 权�
 v9/              # YOLOv9-t（ELAN-GELAN：RepNCSPELAN4 + AConv + SPPELAN）装配 + 权重加载
 v10/             # YOLOv10（SCDown + C2fCIB/CIB + PSA + one2one light head）装配 + 权重加载
 v12/             # YOLO12 n/s/m/l/x（A2C2f 面注意力：AAttn/ABlock + C3k 阶段）装配 + 权重加载
+v4/              # YOLOv4（AlexeyAB cfg 解析装配：CSPDarknet53 mish + SPP + PANet +
+                 # 3×[yolo] 头；真权重 parity + 与 darknet 二进制的检测配对）
 v1/              # YOLOv1（darknet cfg 转写；24 conv + [local] + connected；
                  # 真权重 parity + 与 darknet 二进制的检测配对）
 v2/              # YOLOv2（darknet-19 + [reorg] passthrough + [region] 解码；
@@ -23,7 +25,7 @@ v2/              # YOLOv2（darknet-19 + [reorg] passthrough + [region] 解码�
 cmd/yolo/        # CLI：单图推理 + 计时（-model v8/v5/v11/v3 用 safetensors，
                  # -model v1/v2 直接吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
-tools/           # export_weights.py / eval_map.py / make_v1+v2_weights.py / export_v1+v2_golden.py
+tools/           # export_weights.py / eval_map.py / make_v1+v2_weights.py / export_v1+v2+v4_golden.py
 ```
 
 块与参数命名镜像 ultralytics 检查点（`0.conv.weight`、`22.cv2.0.0.conv.weight`），
@@ -51,6 +53,13 @@ letterbox 预处理、region/detection 解码与 per-class NMS：
 ```bash
 go run ./cmd/yolo -model v2 -weights testdata/yolov2-voc.weights -image dog.jpg
 # dog 0.908 / car 0.866 / bicycle 0.819 —— 与 darknet 二进制一致
+
+YOLOv4（AlexeyAB 官方权重）：
+
+```bash
+go run ./cmd/yolo -model v4 -weights testdata/yolov4.weights -image dog.jpg
+# dog 0.979 / bicycle 0.943 / truck 0.937 —— 与 darknet 二进制一致
+```
 
 YOLOv9-t / YOLOv10 / YOLO12（ultralytics 权重导出后）：
 
@@ -91,7 +100,7 @@ go test ./...
 - `TestGoldenV1Real` / `TestGoldenV2Real`：同样的门禁跑在**真实的官方 darknet 权重**上
   （pjreddie.com 已下线，权重取自 Wayback Machine 快照，放入
   `testdata/yolov1.weights` / `testdata/yolov2-voc.weights` 即启用；文件不入库）。
-- `TestDogJpgDarknetParity`（v1/v2）：端到端检测 parity，与**本机编译的 darknet
+- `TestDogJpgDarknetParity`（v1/v2/v4）：端到端检测 parity，与**本机编译的 darknet
   二进制**对照：darknet letterbox 预处理 → 前向 → region/detection 解码 → per-class
   NMS，检测框按类别 + 中心距配对。
 - `TestBusJpgParity`（v8/v9/v10/v12）：端到端检测 parity。letterbox → 前向 → NMS → 坐标还原，
