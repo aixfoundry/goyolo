@@ -15,6 +15,7 @@ import (
 	"github.com/aixfoundry/goyolo/v1"
 	"github.com/aixfoundry/goyolo/v10"
 	"github.com/aixfoundry/goyolo/v11"
+	"github.com/aixfoundry/goyolo/v12"
 	"github.com/aixfoundry/goyolo/v2"
 	"github.com/aixfoundry/goyolo/v3"
 	"github.com/aixfoundry/goyolo/v5"
@@ -24,7 +25,7 @@ import (
 
 func main() {
 	weights := flag.String("weights", "testdata/yolov8n.safetensors", "safetensors state file")
-	model := flag.String("model", "v8", "v8, v9, v10, v11, v3, v5 | v1, v2 (darknet weights)")
+	model := flag.String("model", "v8", "v8, v9, v10, v11, v12, v3, v5 | v1, v2 (darknet weights)")
 	image := flag.String("image", "", "input image (jpg/png)")
 	size := flag.String("size", "n", "model size n|s|m|l|x")
 	imgSize := flag.Int("imgsz", 640, "input square size")
@@ -81,6 +82,13 @@ func main() {
 		m = mm
 	case "v11":
 		mm, err := v11.Load[float32](*size, *nc, *weights)
+		if err != nil {
+			fail(err)
+		}
+		mm.Train(false)
+		m = mm
+	case "v12":
+		mm, err := v12.Load[float32](*size, *nc, *weights)
 		if err != nil {
 			fail(err)
 		}

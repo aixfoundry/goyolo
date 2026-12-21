@@ -42,16 +42,21 @@ type Conv[T gotorch.DType] struct {
 
 // NewConv builds k×k stride-s Conv with "same" padding p and SiLU when act.
 func NewConv[T gotorch.DType](inC, outC, k, s, p int, act bool) (*Conv[T], error) {
-	return newConvG[T](inC, outC, k, s, p, 1, act)
+	return newConvG[T](inC, outC, k, s, p, 1, act, false)
 }
 
 // NewDWConv builds a depth-wise Conv (groups=inC), the ultralytics DWConv.
 func NewDWConv[T gotorch.DType](inC, outC, k, s, p int, act bool) (*Conv[T], error) {
-	return newConvG[T](inC, outC, k, s, p, inC, act)
+	return newConvG[T](inC, outC, k, s, p, inC, act, false)
 }
 
-func newConvG[T gotorch.DType](inC, outC, k, s, p, groups int, act bool) (*Conv[T], error) {
-	cv, err := nn.NewConv2d[T](inC, outC, [2]int{k, k}, [2]int{s, s}, [2]int{p, p}, [2]int{1, 1}, false, groups)
+// NewDWConvBias is NewDWConv with a conv bias term (the v12 AAttn pe).
+func NewDWConvBias[T gotorch.DType](inC, outC, k, s, p int, act bool) (*Conv[T], error) {
+	return newConvG[T](inC, outC, k, s, p, inC, act, true)
+}
+
+func newConvG[T gotorch.DType](inC, outC, k, s, p, groups int, act, bias bool) (*Conv[T], error) {
+	cv, err := nn.NewConv2d[T](inC, outC, [2]int{k, k}, [2]int{s, s}, [2]int{p, p}, [2]int{1, 1}, bias, groups)
 	if err != nil {
 		return nil, fmt.Errorf("goyolo: conv: %w", err)
 	}
