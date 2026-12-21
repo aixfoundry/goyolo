@@ -1,13 +1,3 @@
-// Package v1 implements YOLOv1 from the darknet yolov1.cfg layer list:
-// 24 conv+BN+LeakyReLU layers, the unshared-weight [local] layer, and the
-// final connected layer producing S*S*(B*5+C) = 7*7*35 raw predictions at
-// 448×448 input.
-//
-// Weights load from a darknet .weights float stream in cfg order (the
-// official pjreddie.com download is dead; tools/make_v1_weights.py
-// synthesizes a format-correct file, and any real mirror works too).
-// Golden parity is verified against tools/export_v1_golden.py, an
-// independent PyTorch transcription of the same cfg.
 package v1
 
 import (
@@ -26,8 +16,7 @@ type convSpec struct{ out, k, s int }
 var convTable = []convSpec{
 	{64, 7, 2}, {192, 3, 1},
 	{128, 1, 1}, {256, 3, 1}, {256, 1, 1}, {512, 3, 1},
-	{256, 1, 1}, {512, 3, 1}, {256, 1, 1}, {512, 3, 1},
-	{256, 1, 1}, {512, 3, 1}, {256, 1, 1}, {512, 3, 1},
+	{256, 1, 1}, {512, 3, 1}, {256, 1, 1}, {512, 3, 1}, {256, 1, 1}, {512, 3, 1}, {256, 1, 1}, {512, 3, 1},
 	{512, 1, 1}, {1024, 3, 1},
 	{512, 1, 1}, {1024, 3, 1}, {512, 1, 1}, {1024, 3, 1},
 	{1024, 3, 1}, {1024, 3, 2}, {1024, 3, 1}, {1024, 3, 1},
@@ -52,12 +41,12 @@ type Model[T gotorch.DType] struct {
 	bns   []*nn.BatchNorm2d[T]
 	fc    *nn.Linear[T]
 
-	localW    *gotorch.Tensor[T] // [196, localC, 9216] darknet [loc, n, k*k*c] darknet [loc, n, k*k*c]
+	localW    *gotorch.Tensor[T] // [49, 9216, 256] matmul layout (darknet stream transposed on load)
 	localBias *gotorch.Tensor[T]
+	Debug     []*gotorch.Tensor[T] // post-pool conv-block outputs, populated by Forward
 }
 
-// New builds the architecture for the class count (no weights). The v1
-// head is fixed to VOC's 20 classes by the cfg-derived fcOut.
+// New builds the architecture (no weights).
 func New[T gotorch.DType]() (*Model[T], error) {
 	m := &Model[T]{}
 	cin := 3
@@ -81,15 +70,8 @@ func New[T gotorch.DType]() (*Model[T], error) {
 		cin = sp.out
 	}
 	lw := make([]T, localLocs*localC*localKernel*localKernel*localIn)
-	lwT, err := gotorch.New(lw, localLocs, localKernel*localKernel*localIn, localC)
-	if err != nil {
-		return nil, fmt.Errorf("goyolo/v1: local weight: %w", err)
-	}
-	m.localW = lwT // darknet [loc, n, kkc] loaded transposed to [loc, kkc, n]
-	m.localBias, err = gotorch.New(make([]T, localC), localC)
-	if err != nil {
-		return nil, fmt.Errorf("goyolo/v1: local bias: %w", err)
-	}
+	m.localW, _ = gotorch.New(lw, localLocs, localKernel*localKernel*localIn, localC)
+	m.localBias, _ = gotorch.New(make([]T, localC*localLocs), localC, localLocs)
 	if err := m.RegisterParameter("local.weight", m.localW); err != nil {
 		return nil, err
 	}
@@ -109,6 +91,29 @@ func New[T gotorch.DType]() (*Model[T], error) {
 
 // Mod exposes the embedded module base.
 func (m *Model[T]) Mod() *nn.Module[T] { return &m.Module }
+
+// num1s converts an fp32 slice to the model dtype slice.
+func num1s[T gotorch.DType](v []float32) []T {
+	out := make([]T, len(v))
+	for i, x := range v {
+		out[i] = num1[T](float64(x))
+	}
+	return out
+}
+
+// num converts a float constant to the tensor dtype (local copy; DType
+// includes bool which blocks direct numeric conversion).
+func num1[T gotorch.DType](v float64) T {
+	var z T
+	switch any(z).(type) {
+	case float32:
+		return any(float32(v)).(T)
+	case float64:
+		return any(v).(T)
+	default:
+		return any(v != 0).(T)
+	}
+}
 
 // LoadV1Weights consumes a darknet .weights file (header + float stream in
 // cfg order) into the model.
@@ -140,34 +145,49 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 		if numel != len(vals) {
 			return fmt.Errorf("goyolo/v1: %s wants %d values, got %d", name, numel, len(vals))
 		}
-		src, err := gotorch.New(toT[T](vals), shape...)
+		src, err := gotorch.New(num1s[T](vals), shape...)
 		if err != nil {
 			return err
 		}
 		_ = dst.SetRequiresGrad(false)
 		if _, err := dst.CopyInplace(src); err != nil {
-			return err
+			return fmt.Errorf("goyolo/v1: %s: %w", name, err)
 		}
 		return nil
 	}
 	cin := 3
 	for i, sp := range convTable {
-		n := sp.out
-		for _, tgt := range []struct {
-			name string
-			t    *gotorch.Tensor[T]
-		}{{fmt.Sprintf("bn%d.bias", i), m.bns[i].Bias()}, {fmt.Sprintf("bn%d.weight", i), m.bns[i].Weight()},
-			{fmt.Sprintf("bn%d.mean", i), m.bns[i].RunningMean()}, {fmt.Sprintf("bn%d.var", i), m.bns[i].RunningVar()}} {
-			v, err := take(n)
-			if err != nil {
-				return err
-			}
-			if err := copyParam(tgt.name, tgt.t, v); err != nil {
-				return err
-			}
-		}
-		w, err := take(n * cin * sp.k * sp.k)
+		b, err := take(sp.out)
 		if err != nil {
+			return err
+		}
+		sc, err := take(sp.out)
+		if err != nil {
+			return err
+		}
+		mn, err := take(sp.out)
+		if err != nil {
+			return err
+		}
+		vr, err := take(sp.out)
+		if err != nil {
+			return err
+		}
+		w, err := take(cin * sp.out * sp.k * sp.k)
+		if err != nil {
+			return err
+		}
+		bn := m.bns[i]
+		if err := copyParam(fmt.Sprintf("bn%d.bias", i), bn.Bias(), b); err != nil {
+			return err
+		}
+		if err := copyParam(fmt.Sprintf("bn%d.weight", i), bn.Weight(), sc); err != nil {
+			return err
+		}
+		if err := copyParam(fmt.Sprintf("bn%d.mean", i), bn.RunningMean(), mn); err != nil {
+			return err
+		}
+		if err := copyParam(fmt.Sprintf("bn%d.var", i), bn.RunningVar(), vr); err != nil {
 			return err
 		}
 		if err := copyParam(fmt.Sprintf("conv%d.weight", i), m.convs[i].Weight(), w); err != nil {
@@ -175,8 +195,8 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 		}
 		cin = sp.out
 	}
-	// local: biases then weights in darknet [loc, n, k*k*c] order.
-	lb, err := take(localC)
+	// [local]: per-location biases [n, loc], then weights [loc, n, k*k*c].
+	lb, err := take(localC * localLocs)
 	if err != nil {
 		return err
 	}
@@ -188,7 +208,7 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 		return err
 	}
 	// stream is [loc, n, k*k*c]; the matmul wants [loc, k*k*c, n] — transpose.
-	lwSrc, err := gotorch.New(toT[T](lw), localLocs, localC, localKernel*localKernel*localIn)
+	lwSrc, err := gotorch.New(lw, localLocs, localC, localKernel*localKernel*localIn)
 	if err != nil {
 		return err
 	}
@@ -196,11 +216,14 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 	if err != nil {
 		return err
 	}
-	_ = m.localW.SetRequiresGrad(false)
-	if _, err := m.localW.CopyInplace(lwT.Contiguous()); err != nil {
+	lwFlat, err := lwT.Contiguous().Reshape(lwT.Contiguous().Numel())
+	if err != nil {
 		return err
 	}
-	// connected: biases then weights in [in, out] darknet order.
+	if err := copyParam("local.weight", m.localW, lwFlat.Data()); err != nil {
+		return err
+	}
+	// [connected]: biases then weights; darknet stores [out, in] = Linear layout.
 	fb, err := take(fcOut)
 	if err != nil {
 		return err
@@ -212,18 +235,7 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 	if err != nil {
 		return err
 	}
-	// darknet stores [in, out]; Linear wants [out, in] — transpose on load.
-	wr, err := gotorch.New(toT[T](fw), fcIn, fcOut)
-	if err != nil {
-		return err
-	}
-	wt, err := wr.Transpose(0, 1)
-	if err != nil {
-		return err
-	}
-	wt = wt.Contiguous()
-	_ = m.fc.Weight().SetRequiresGrad(false)
-	if _, err := m.fc.Weight().CopyInplace(wt); err != nil {
+	if err := copyParam("fc.weight", m.fc.Weight(), fw); err != nil {
 		return err
 	}
 	if cur != len(st) {
@@ -232,32 +244,9 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 	return nil
 }
 
-// num converts a float constant to the tensor dtype (local copy of the
-// goyolo helper; DType includes bool which blocks direct conversion).
-func num[T gotorch.DType](v float64) T {
-	var z T
-	switch any(z).(type) {
-	case float32:
-		return any(float32(v)).(T)
-	case float64:
-		return any(v).(T)
-	default:
-		return any(v != 0).(T)
-	}
-}
-
-// toT converts the fp32 weight stream to the model dtype (v1 checkpoints
-// are always fp32 on disk).
-func toT[T gotorch.DType](vals []float32) []T {
-	out := make([]T, len(vals))
-	for i, v := range vals {
-		out[i] = num[T](float64(v))
-	}
-	return out
-}
-
-// Forward returns the raw [B, 1715] prediction tensor (7*7*(20+15)).
+// Forward returns the raw [B, 1715] prediction tensor (7*7*(20+3*5)).
 func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	m.Debug = m.Debug[:0]
 	for i, cv := range m.convs {
 		y, err := nn.Call[T](cv, x)
 		if err != nil {
@@ -267,9 +256,10 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		if err != nil {
 			return nil, err
 		}
-		if x, err = y.LeakyReLU(num[T](leakySlope)); err != nil {
+		if x, err = y.LeakyReLU(num1[T](leakySlope)); err != nil {
 			return nil, err
 		}
+		m.Debug = append(m.Debug, x)
 		if poolAfter[i] {
 			if x, err = x.MaxPool2d([]int{2, 2}, []int{2, 2}, 0, 1); err != nil {
 				return nil, err
@@ -277,7 +267,7 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		}
 	}
 	// [local]: per-location weights — im2col then one batched matmul.
-	p, err := x.ConstantPadNd([]int{1, 1, 1, 1}, num[T](0))
+	p, err := x.ConstantPadNd([]int{1, 1, 1, 1}, num1[T](0))
 	if err != nil {
 		return nil, err
 	}
@@ -319,23 +309,22 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	local, err = local.Add(m.localBias)
+	local, err = local.Transpose(1, 2) // [B, n, loc] — darknet local output layout
 	if err != nil {
+		return nil, err
+	}
+	local, err = local.Add(m.localBias) // [n, loc] per-location biases
+	if err != nil {
+		return nil, err
+	}
+	if local, err = local.LeakyReLU(num1[T](leakySlope)); err != nil {
 		return nil, err
 	}
 	s = local.Shape()
-	outShape := []int{s[0], s[2], 7, 7}
-	local, err = local.Contiguous().Reshape(outShape...)
+	flat, err := local.Contiguous().Reshape(s[0], s[1]*s[2])
 	if err != nil {
 		return nil, err
 	}
-	if local, err = local.LeakyReLU(num[T](leakySlope)); err != nil {
-		return nil, err
-	}
-	s = local.Shape()
-	flat, err := local.Reshape(s[0], s[1]*s[2]*s[3])
-	if err != nil {
-		return nil, err
-	}
+	m.Debug = append(m.Debug, flat) // fc input, for golden drill-down
 	return nn.Call[T](m.fc, flat)
 }
