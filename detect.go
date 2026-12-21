@@ -1,0 +1,339 @@
+package goyolo
+
+import (
+	"os"
+
+	"fmt"
+
+	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn"
+)
+
+// ListForwarder is the contract for graph layers taking multiple inputs
+// (Concat, Detect).
+type ListForwarder[T gotorch.DType] interface {
+	ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error)
+}
+
+// Concat joins its inputs along dim; mirrors the yaml Concat layer.
+type Concat[T gotorch.DType] struct {
+	nn.Module[T]
+	dim int
+}
+
+// NewConcat builds the layer for channel dim.
+func NewConcat[T gotorch.DType](dim int) (*Concat[T], error) {
+	return &Concat[T]{dim: dim}, nil
+}
+
+// Mod exposes the embedded module base for registration.
+func (c *Concat[T]) Mod() *nn.Module[T] { return &c.Module }
+
+// ForwardList concatenates all inputs.
+func (c *Concat[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return xs[0].Cat(xs[1:], c.dim)
+}
+
+// Upsample is the yaml nn.Upsample nearest ×2 passthrough to the gotorch module.
+type Upsample[T gotorch.DType] struct {
+	*nn.Upsample[T]
+}
+
+// NewUpsampleNearest builds the ×2 nearest module.
+func NewUpsampleNearest[T gotorch.DType]() (*Upsample[T], error) {
+	u, err := nn.NewUpsample[T]("nearest", 0, 2, false)
+	if err != nil {
+		return nil, err
+	}
+	return &Upsample[T]{u}, nil
+}
+
+// Mod exposes the gotorch module base for registration.
+func (u *Upsample[T]) Mod() *nn.Module[T] { return &u.Upsample.Module }
+
+// ModuleList mirrors torch nn.ModuleList: children registered under
+// "0".."n-1" for checkpoint-compatible names, applied elementwise (each
+// branch consumes its own input; Sequential would chain them instead).
+type ModuleList[T gotorch.DType] struct {
+	nn.Module[T]
+	items []*nn.Sequential[T]
+}
+
+// NewModuleList registers the stages in order.
+func NewModuleList[T gotorch.DType](items []*nn.Sequential[T]) (*ModuleList[T], error) {
+	m := &ModuleList[T]{items: items}
+	for i, it := range items {
+		if err := m.RegisterModule(fmt.Sprint(i), &it.Module); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+// ForwardList applies stage i to xs[i]; Detect uses this per head branch.
+func (m *ModuleList[T]) ForwardList(xs []*gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
+	if len(xs) != len(m.items) {
+		return nil, fmt.Errorf("goyolo: modulelist wants %d inputs, got %d", len(m.items), len(xs))
+	}
+	ys := make([]*gotorch.Tensor[T], len(xs))
+	for i, x := range xs {
+		y, err := nn.Call[T](m.items[i], x)
+		if err != nil {
+			return nil, err
+		}
+		ys[i] = y
+	}
+	return ys, nil
+}
+
+// DFL is the ultralytics Distribution Focal Loss integral module: a fixed
+// arange conv reducing 4×regMax distribution channels to 4 box distances.
+type DFL[T gotorch.DType] struct {
+	nn.Module[T]
+	conv *nn.Conv2d[T]
+	c1   int
+}
+
+// NewDFL builds the module with weight = arange(c1) as [1,c1,1,1].
+func NewDFL[T gotorch.DType](c1 int) (*DFL[T], error) {
+	cv, err := nn.NewConv2d[T](c1, 1, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, false, 1)
+	if err != nil {
+		return nil, fmt.Errorf("goyolo: dfl conv: %w", err)
+	}
+	ar := make([]T, c1)
+	for i := range ar {
+		ar[i] = num[T](float64(i))
+	}
+	w, err := gotorch.New(ar, 1, c1, 1, 1)
+	if err != nil {
+		return nil, err
+	}
+	// ultralytics marks the fixed integral conv requires_grad_(False).
+	if err := cv.Weight().SetRequiresGrad(false); err != nil {
+		return nil, err
+	}
+	if _, err := cv.Weight().CopyInplace(w); err != nil {
+		return nil, err
+	}
+	d := &DFL[T]{conv: cv, c1: c1}
+	if err := d.RegisterModule("conv", &cv.Module); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// Forward decodes [b, 4*c1, a] distributions into [b, 4, a] distances.
+func (d *DFL[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	s := x.Shape()
+	if len(s) != 3 {
+		return nil, fmt.Errorf("goyolo: dfl expects [b,4*c1,a], got %v", s)
+	}
+	b, a := s[0], s[2]
+	r, err := x.Reshape(b, 4, d.c1, a)
+	if err != nil {
+		return nil, err
+	}
+	t, err := r.Transpose(2, 1)
+	if err != nil {
+		return nil, err
+	}
+	sm, err := t.Softmax(1)
+	if err != nil {
+		return nil, err
+	}
+	y, err := nn.Call[T](d.conv, sm)
+	if err != nil {
+		return nil, err
+	}
+	return y.Reshape(b, 4, a)
+}
+
+// debugShapes prints Detect input shapes when set (temporary aid).
+var debugShapes = os.Getenv("GOYOLO_DEBUG_SHAPES") != ""
+
+// Detect is the ultralytics v8-family anchor-free head: per-scale box (cv2)
+// and class (cv3) branches, DFL decode, anchor decode to xywh×stride.
+type Detect[T gotorch.DType] struct {
+	nn.Module[T]
+	cv2, cv3 *ModuleList[T]
+	dfl      *DFL[T]
+	nc       int
+	strides  []int
+
+	anchors *gotorch.Tensor[T] // [1,2,A] cached per shape key
+	strideT *gotorch.Tensor[T] // [1,1,A]
+	key     string
+}
+
+// NewDetect builds the head over per-level input channels and strides.
+// Branch layout matches the legacy ultralytics checkpoint: cv2/cv3 are
+// ModuleLists of Sequential(Conv,Conv,Conv2d).
+func NewDetect[T gotorch.DType](ch []int, nc int, strides []int) (*Detect[T], error) {
+	d := &Detect[T]{nc: nc, strides: strides}
+	regMax := 16
+	c2 := max(16, ch[0]/4, regMax*4)
+	c3 := max(ch[0], min(nc, 100))
+
+	build := func(cout, mid int) (*ModuleList[T], error) {
+		stages := make([]*nn.Sequential[T], len(ch))
+		for i, x := range ch {
+			c1, err := NewConv[T](x, mid, 3, 1, 1, true)
+			if err != nil {
+				return nil, err
+			}
+			c2b, err := NewConv[T](mid, mid, 3, 1, 1, true)
+			if err != nil {
+				return nil, err
+			}
+			last, err := nn.NewConv2d[T](mid, cout, [2]int{1, 1}, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, true, 1)
+			if err != nil {
+				return nil, err
+			}
+			seq, err := nn.NewSequential[T](c1, c2b, last)
+			if err != nil {
+				return nil, err
+			}
+			stages[i] = seq
+		}
+		return NewModuleList[T](stages)
+	}
+	var err error
+	if d.cv2, err = build(4*regMax, c2); err != nil {
+		return nil, err
+	}
+	if d.cv3, err = build(nc, c3); err != nil {
+		return nil, err
+	}
+	if d.dfl, err = NewDFL[T](regMax); err != nil {
+		return nil, err
+	}
+	if err := d.RegisterModule("cv2", &d.cv2.Module); err != nil {
+		return nil, err
+	}
+	if err := d.RegisterModule("cv3", &d.cv3.Module); err != nil {
+		return nil, err
+	}
+	if err := d.RegisterModule("dfl", &d.dfl.Module); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// Mod exposes the embedded module base for registration.
+func (d *Detect[T]) Mod() *nn.Module[T] { return &d.Module }
+
+// ForwardList decodes the three levels into [b, 4+nc, sum(anchors)].
+func (d *Detect[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	if debugShapes {
+		for i, x := range xs {
+			fmt.Println("detect in", i, x.Shape())
+		}
+	}
+	b := xs[0].Shape()[0]
+	cat := func(head *ModuleList[T]) (*gotorch.Tensor[T], error) {
+		ys, err := head.ForwardList(xs)
+		if err != nil {
+			return nil, err
+		}
+		parts := make([]*gotorch.Tensor[T], len(ys))
+		for i, y := range ys {
+			s := y.Shape() // [b, c, h, w]
+			f, err := y.Reshape(b, s[1], s[2]*s[3])
+			if err != nil {
+				return nil, err
+			}
+			parts[i] = f
+		}
+		return parts[0].Cat(parts[1:], 2)
+	}
+	box, err := cat(d.cv2)
+	if err != nil {
+		return nil, err
+	}
+	cls, err := cat(d.cv3)
+	if err != nil {
+		return nil, err
+	}
+	dist, err := d.dfl.Forward(box)
+	if err != nil {
+		return nil, err
+	}
+	a := dist.Shape()[2]
+	key := fmt.Sprint(a, xs[0].Shape()[2], xs[0].Shape()[3])
+	if d.key != key {
+		if err := d.buildAnchors(xs, a); err != nil {
+			return nil, err
+		}
+		d.key = key
+	}
+	// dist2bbox xywh: lt/rb = chunk(dist); x1y1 = anchor-lt; x2y2 = anchor+rb.
+	parts, err := dist.Chunk(2, 1)
+	if err != nil {
+		return nil, err
+	}
+	lt, rb := parts[0], parts[1]
+	x1y1, err := d.anchors.Sub(lt)
+	if err != nil {
+		return nil, err
+	}
+	x2y2, err := d.anchors.Add(rb)
+	if err != nil {
+		return nil, err
+	}
+	cxy, err := x1y1.Add(x2y2)
+	if err != nil {
+		return nil, err
+	}
+	if cxy, err = cxy.DivS(num[T](2)); err != nil {
+		return nil, err
+	}
+	wh, err := x2y2.Sub(x1y1)
+	if err != nil {
+		return nil, err
+	}
+	boxes, err := cxy.Cat([]*gotorch.Tensor[T]{wh}, 1)
+	if err != nil {
+		return nil, err
+	}
+	boxes, err = boxes.Mul(d.strideT)
+	if err != nil {
+		return nil, err
+	}
+	cls, err = cls.Sigmoid()
+	if err != nil {
+		return nil, err
+	}
+	return boxes.Cat([]*gotorch.Tensor[T]{cls}, 1)
+}
+
+// buildAnchors caches anchor points [1,2,A] and strides [1,1,A] for the
+// current level sizes, grid cell offset 0.5 (ultralytics make_anchors).
+func (d *Detect[T]) buildAnchors(xs []*gotorch.Tensor[T], a int) error {
+	// planar layout: [1,2,A] row 0 = all x, row 1 = all y (interleaved appends
+	// would scramble the reshape).
+	px := make([]T, 0, a)
+	py := make([]T, 0, a)
+	str := make([]T, 0, a)
+	for i, x := range xs {
+		s := x.Shape()
+		h, w := s[2], s[3]
+		for r := range h {
+			for c := range w {
+				px = append(px, num[T](float64(c)+0.5))
+				py = append(py, num[T](float64(r)+0.5))
+				str = append(str, num[T](float64(d.strides[i])))
+			}
+		}
+	}
+	pts := append(append(make([]T, 0, 2*a), px...), py...)
+	ap, err := gotorch.New(pts, 1, 2, a)
+	if err != nil {
+		return err
+	}
+	st, err := gotorch.New(str, 1, 1, a)
+	if err != nil {
+		return err
+	}
+	d.anchors, d.strideT = ap, st
+	return nil
+}

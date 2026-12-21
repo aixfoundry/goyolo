@@ -1,0 +1,80 @@
+package goyolo
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/nn"
+)
+
+// LoadStateTensors copies a name→tensor state (e.g. safetensors exported from
+// an ultralytics checkpoint) into the module tree by exact dotted name.
+// num_batches_tracked entries are accepted but ignored (content-free at
+// inference); any state key with no module counterpart is an error, so
+// architecture drift fails loudly instead of silently degrading.
+func LoadStateTensors[T gotorch.DType](root *nn.Module[T], st map[string]any) error {
+	used := make(map[string]bool)
+	copyIn := func(name string, dst *gotorch.Tensor[T]) error {
+		srcAny, ok := st[name]
+		if !ok {
+			return fmt.Errorf("goyolo: state missing %q", name)
+		}
+		src, ok := srcAny.(*gotorch.Tensor[T])
+		if !ok {
+			if strings.HasSuffix(name, "num_batches_tracked") {
+				used[name] = true
+				return nil
+			}
+			return fmt.Errorf("goyolo: state %q has dtype %T, want %T", name, srcAny, dst)
+		}
+		if !slices.Equal(dst.Shape(), src.Shape()) {
+			return fmt.Errorf("goyolo: state %q shape %v, want %v", name, src.Shape(), dst.Shape())
+		}
+		// load_state_dict semantics: inference loading leaves no graph.
+		if err := dst.SetRequiresGrad(false); err != nil {
+			return fmt.Errorf("goyolo: state %q: %w", name, err)
+		}
+		if _, err := dst.CopyInplace(src); err != nil {
+			return fmt.Errorf("goyolo: state %q: %w", name, err)
+		}
+		used[name] = true
+		return nil
+	}
+	for name, p := range root.Parameters() {
+		if err := copyIn(name, p); err != nil {
+			return err
+		}
+	}
+	for name, b := range root.Buffers() {
+		if strings.HasSuffix(name, "num_batches_tracked") {
+			used[name] = true
+			continue
+		}
+		if err := copyIn(name, b); err != nil {
+			return err
+		}
+	}
+	for k := range st {
+		if !used[k] && !strings.HasSuffix(k, "num_batches_tracked") {
+			return fmt.Errorf("goyolo: state has unconsumed key %q (architecture mismatch)", k)
+		}
+	}
+	return nil
+}
+
+// LoadSafetensorsFile reads a safetensors file into the map LoadST produces.
+func LoadSafetensorsFile[T gotorch.DType](path string) (map[string]any, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("goyolo: open %s: %w", path, err)
+	}
+	defer f.Close()
+	st, err := gotorch.LoadST(f)
+	if err != nil {
+		return nil, fmt.Errorf("goyolo: load %s: %w", path, err)
+	}
+	return st, nil
+}
