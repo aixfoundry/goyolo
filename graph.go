@@ -33,8 +33,18 @@ func (g *Graph[T]) Len() int { return len(g.layers) }
 
 // Forward runs the graph from x and returns the last layer's output.
 func (g *Graph[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return g.ForwardN(x, len(g.layers))
+}
+
+// ForwardN runs layers [0, upto) and caches their outputs; used by the
+// training path, which feeds cached backbone maps into the head's raw
+// (pre-decode) outputs.
+func (g *Graph[T]) ForwardN(x *gotorch.Tensor[T], upto int) (*gotorch.Tensor[T], error) {
 	y := x // layer 0's from=-1 is the input, like ultralytics
 	for i, l := range g.layers {
+		if i >= upto {
+			break
+		}
 		xs := make([]*gotorch.Tensor[T], len(l.From))
 		for j, from := range l.From {
 			switch {

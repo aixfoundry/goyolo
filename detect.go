@@ -277,34 +277,47 @@ func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool, r
 func (d *Detect[T]) Mod() *nn.Module[T] { return &d.Module }
 
 // ForwardList decodes the three levels into [b, 4+nc, sum(anchors)].
+// ForwardListTrain returns the raw head outputs for the training loss: box
+// distribution logits [b, regMax*4, A] and class logits [b, nc, A], both
+// pre-DFL / pre-sigmoid, plus the per-level (h, w) feature shapes.
+func (d *Detect[T]) ForwardListTrain(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+	cat := func(head *ModuleList[T]) (*gotorch.Tensor[T], [][2]int, error) {
+		ys, err := head.ForwardList(xs)
+		if err != nil {
+			return nil, nil, err
+		}
+		parts := make([]*gotorch.Tensor[T], len(ys))
+		shapes := make([][2]int, len(ys))
+		for i, y := range ys {
+			s := y.Shape() // [b, c, h, w]
+			shapes[i] = [2]int{s[2], s[3]}
+			f, err := y.Reshape(s[0], s[1], s[2]*s[3])
+			if err != nil {
+				return nil, nil, err
+			}
+			parts[i] = f
+		}
+		out, err := parts[0].Cat(parts[1:], 2)
+		return out, shapes, err
+	}
+	box, shapes, err := cat(d.cv2)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cls, _, err := cat(d.cv3)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return box, cls, shapes, nil
+}
+
 func (d *Detect[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if debugShapes {
 		for i, x := range xs {
 			fmt.Println("detect in", i, x.Shape())
 		}
 	}
-	b := xs[0].Shape()[0]
-	cat := func(head *ModuleList[T]) (*gotorch.Tensor[T], error) {
-		ys, err := head.ForwardList(xs)
-		if err != nil {
-			return nil, err
-		}
-		parts := make([]*gotorch.Tensor[T], len(ys))
-		for i, y := range ys {
-			s := y.Shape() // [b, c, h, w]
-			f, err := y.Reshape(b, s[1], s[2]*s[3])
-			if err != nil {
-				return nil, err
-			}
-			parts[i] = f
-		}
-		return parts[0].Cat(parts[1:], 2)
-	}
-	box, err := cat(d.cv2)
-	if err != nil {
-		return nil, err
-	}
-	cls, err := cat(d.cv3)
+	box, cls, _, err := d.ForwardListTrain(xs)
 	if err != nil {
 		return nil, err
 	}

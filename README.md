@@ -32,9 +32,12 @@ v26/             # YOLO26 n/s/m/l/x（v11 拓扑 + SPPF 变体 + attn-C3k2 P5 + 
                  # reg_max=1 直接回归）装配 + 权重加载
 cmd/yolo/        # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
+train/           # 训练栈：v8 系检测损失（TaskAlignedAssigner + BCE/CIoU/DFL，
+                 # gotorch autograd 可微）+ EnableGrad；试点见 v8 训练门禁
 docs/            # 算法图解：每个版本的架构动图（SVG/SMIL），见 docs/README.md
 tools/           # fetch_weights.sh（从 HF 拉取全部权重）、export_weights.py、
-                 # eval_map.py、make_v1+v2_weights.py、export_v1+v2+v4+v6+v7_golden.py
+                 # eval_map.py、make_v1+v2_weights.py、export_v1+v2+v4+v6+v7_golden.py、
+                 # export_v8_train_gate.py（训练 parity 参考导出）
 ```
 
 块与参数命名镜像 ultralytics 检查点（`0.conv.weight`、`22.cv2.0.0.conv.weight`），
@@ -155,6 +158,13 @@ go test ./...
   与参考实现（ultralytics 预测框：分数 ≤0.02、框 ≤5px；v1/v2/v4 与 darknet 二进制
   按类别 + 中心距配对）必须逐框对上，无漏检、无多检。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
+- **训练 parity 试点**（`TestTrainGate` / `TestHeadGrad`，v8n）：官方 yolov8n 权重、
+  2×640 合成批、v8DetectionLoss（TaskAlignedAssigner + BCE/CIoU/DFL）train 模式下
+  3 步 SGD（lr 0.01, momentum 0.937）与 PyTorch 逐步对比——每步 loss 分项
+  （atol 1e-2 / rtol 2e-2）、step-0 全部梯度与更新后权重（atol 1e-3 / rtol 1e-2）、
+  3 步后全部权重（max |Δ| ≤ 5e-2，内核累计噪声 ~2e-2 量级）；头输出梯度单独
+  钉死到 ≤1e-4。参考由 `tools/export_v8_train_gate.py` 导出（需 ultralytics
+  >= 8.4 venv）。默认与 `GOEXPERIMENT=simd` 构建均绿。
 
 ### mAP parity（300 张 COCO val 子集，conf=0.001/iou=0.7/max_det=300）
 
