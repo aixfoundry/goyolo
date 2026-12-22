@@ -80,11 +80,24 @@ go run ./cmd/yolo -model v6  -weights testdata/yolov6n.safetensors  -image bus.j
 go run ./cmd/yolo -model v7  -weights testdata/yolov7.safetensors   -image bus.jpg
 ```
 
-权重下载（官方源已下线，走 Wayback Machine 快照）：
+权重下载：全部 12 个版本的推理权重托管在 Hugging Face
+[aixfoundry/goyolo](https://huggingface.co/aixfoundry/goyolo)（含 v1/v2/v4 的
+darknet 权重；v1/v2 官方源已下线，仓库内为其 Wayback Machine 快照的留存）：
 
 ```bash
-curl -o testdata/yolov1.weights    "https://web.archive.org/web/20190802230442id_/https://pjreddie.com/media/files/yolov1.weights"
-curl -o testdata/yolov2-voc.weights "https://web.archive.org/web/20190425185353id_/https://pjreddie.com/media/files/yolov2-voc.weights"
+tools/fetch_weights.sh            # 全部下载到 testdata/
+tools/fetch_weights.sh v7 v8      # 只下载指定版本
+
+# 国内直连（无需代理）：
+export HF_ENDPOINT=https://hf-mirror.com && tools/fetch_weights.sh
+```
+
+或用 hf CLI / 直接 URL：
+
+```bash
+hf download aixfoundry/goyolo v7/yolov7.safetensors --local-dir testdata
+curl -L -o testdata/yolov7.safetensors \
+  https://huggingface.co/aixfoundry/goyolo/resolve/main/v7/yolov7.safetensors
 ```
 
 ### CPU 推理速度（dog.jpg，单线程，本机参照）
@@ -106,8 +119,8 @@ go test ./...
   v1/v2 用 tools/make_v1_weights.py、make_v2_weights.py 的合成 darknet 格式权重
   （结构完全一致，仅数值随机）。
 - `TestGoldenV1Real` / `TestGoldenV2Real`：同样的门禁跑在**真实的官方 darknet 权重**上
-  （pjreddie.com 已下线，权重取自 Wayback Machine 快照，放入
-  `testdata/yolov1.weights` / `testdata/yolov2-voc.weights` 即启用；文件不入库）。
+  （`tools/fetch_weights.sh` 下载 `yolov1.weights` / `yolo.weights` 后即启用；
+  v1/v2 官方源已下线，HF 仓库内为其 Wayback Machine 快照留存；文件不入库）。
 - `TestDogJpgDarknetParity`（v1/v2/v4）：端到端检测 parity，与**本机编译的 darknet
   二进制**对照：darknet letterbox 预处理 → 前向 → region/detection 解码 → per-class
   NMS，检测框按类别 + 中心距配对。

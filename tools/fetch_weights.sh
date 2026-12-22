@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# fetch_weights.sh — 下载 goyolo 全部推理权重（Hugging Face: aixfoundry/goyolo）
+# 到 testdata/，文件名与各版本 Load/CLI 的默认路径一致。
+#
+# 用法：
+#   tools/fetch_weights.sh              # 下载全部
+#   tools/fetch_weights.sh v7 v1        # 只下载指定版本
+#
+# 网络：
+#   默认走 huggingface.co（需要代理时先 export https_proxy=...）。
+#   国内直连可切换镜像（无需代理）：
+#     export HF_ENDPOINT=https://hf-mirror.com
+set -euo pipefail
+
+ENDPOINT="${HF_ENDPOINT:-https://huggingface.co}"
+REPO="aixfoundry/goyolo"
+DIR="$(cd "$(dirname "$0")/.." && pwd)/testdata"
+mkdir -p "$DIR"
+
+# HF 仓库路径 -> 本地 testdata 文件名（版本 -> 文件映射）
+declare -A FILES=(
+  [v1]="v1/yolov1.weights testdata/yolov1.weights"
+  [v2]="v2/yolov2-coco.weights testdata/yolo.weights"
+  [v3]="v3/yolov3u.safetensors testdata/yolov3u.safetensors"
+  [v4]="v4/yolov4.weights testdata/yolov4.weights"
+  [v5]="v5/yolov5nu.safetensors testdata/yolov5nu.safetensors"
+  [v6]="v6/yolov6n.safetensors testdata/yolov6n.safetensors"
+  [v7]="v7/yolov7.safetensors testdata/yolov7.safetensors"
+  [v8]="v8/yolov8n.safetensors testdata/yolov8n.safetensors"
+  [v9]="v9/yolov9t.safetensors testdata/yolov9t.safetensors"
+  [v10]="v10/yolov10n.safetensors testdata/yolov10n.safetensors"
+  [v11]="v11/yolo11n.safetensors testdata/yolo11n.safetensors"
+  [v12]="v12/yolov12n.safetensors testdata/yolov12n.safetensors"
+)
+
+wanted=("$@")
+if [ ${#wanted[@]} -eq 0 ]; then
+  wanted=(v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12)
+fi
+
+for v in "${wanted[@]}"; do
+  pair=${FILES[$v]:-}
+  if [ -z "$pair" ]; then
+    echo "unknown version: $v (expected v1..v12)" >&2
+    exit 1
+  fi
+  remote=${pair%% *}
+  local=${pair##* }
+  out="$DIR/$(basename "$local")"
+  if [ -s "$out" ]; then
+    echo "== $v: 已存在，跳过（重新下载请删除 $out）"
+    continue
+  fi
+  echo "== $v: $remote -> $out"
+  # -C - 断点续传；-f 让 HTTP 错误返回非零
+  curl -fL -C - --retry 3 -o "$out" "$ENDPOINT/$REPO/resolve/main/$remote"
+done
+
+echo "done. weights in $DIR"
