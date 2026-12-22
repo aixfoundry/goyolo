@@ -125,3 +125,38 @@ pred t/b/l/r = 中心±半宽高（to_tblr），取 pred_t=min(t,b) 等：
   ∂L/∂raw = +coef = darknet delta ✓；两侧同构即可 parity。
   items 报告：box = Σ delta²（darknet cost 的 box 部分，常数可门禁）
 - 头结构：m.yoloOuts（3 头）已在 Forward 中填充；DecodeYolo 按 yoloRows 遍历
+
+## v7 ComputeLoss 转写参考（utils/loss.py:422，repo 在 go/src/github.com/WongKinYiu/yolov7）
+纯可微 torch 形式（无手写梯度）→ gotorch autograd 自然转录，与 v8 系同机制。
+
+### 超参（yolov7 hyp 默认）
+box 0.05, cls 0.3, obj 0.7; cls_pw 1.0, obj_pw 1.0; label_smoothing 0.0
+→ smooth_BCE: cp=1, cn=0; anchor_t 4.0; fl_gamma 0（无 focal）; gr=1.0
+balance = [4.0, 1.0, 0.4]（3 头）; autobalance False; ssi 0
+
+### build_targets（每层）
+1. targets (image,class,x,y,w,h) repeat na 份 + anchor idx
+2. gain = 该层 (W,H,W,H)（grid 空间）; t = targets × gain
+3. 匹配: r = t_wh / anchor_wh; max(r, 1/r).max < anchor_t(4.0) 过滤
+4. offsets: g=0.5; gxy%1<0.5 且 >1 → 相邻格偏移 (0,0),(±1,0),(0,±1)×0.5
+   j/k/l/m 分别对 x%1<0.5、y%1<0.5、gxi=gain−gxy 同规则
+5. gij = (gxy − offsets).long(); gi,gj; tbox = (gxy−gij, gwh)（grid 单位）
+   anch = anchors[a]; indices = (b, a, gj.clamp, gi.clamp)
+
+### 每层 loss
+- ps = pi[b,a,gj,gi]; pxy = sigmoid(ps[:,:2])×2−0.5; pwh = (sigmoid(ps[:,2:4])×2)²×anch
+- lbox += (1 − CIoU(pbox.T, tbox)).mean()
+- tobj = zeros_like(pi[...,0]); tobj[b,a,gj,gi] = (1−gr) + gr·iou.detach().clamp(0)
+  （gr=1 → = iou）
+- lcls += BCEWithLogits(ps[:,5:], t).mean()（t 全 cn，truth 类 = cp）
+- lobj += BCEWithLogits(pi[...,4], tobj).mean() × balance[i] ← 全位置 mean
+- 最终: loss = (lbox×0.05 + lobj×0.7 + lcls×0.3) × bs
+- 注意 BCE 是 WithLogits（raw logits 进，内部 sigmoid）— gotorch BCE 接口对齐 v8
+
+### 门禁注意
+- v7 推理门禁用 rep-fused 权重；RepConv 融合数学恒等 → 训练 loss 转写可直接
+  跑在 fused 模型上
+- v7 网络更深（ELAN, 640 输入）→ 前向混沌可能比 v4 更强；门禁大概率也要
+  钉定头设计（v4 模式：V7_DUMP → exporter -heads → 精确 loss/反传对比）
+  需先实测混沌幅度再定（先试 RunGate 式端到端，不行再钉头）
+- CIoU 已有 gotorch 实现（train/loss.go 的 v8 路径用）✓
