@@ -192,5 +192,5 @@ goyolo and gotorch are licensed under the **MIT + NO CLAUDE License
 defined in the license are granted no rights to this software.
 
 The model weight files keep their upstream licenses (GPL-3.0 / AGPL-3.0 —
-see the upstream repositories linked in the version table above); they are
+see the upstream repositories linked in the structure list above); they are
 referenced here solely for pure-Go inference.
