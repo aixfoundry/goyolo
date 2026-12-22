@@ -32,6 +32,7 @@ type Config struct {
 	WarmupEpochs float64 // linear lr warmup over this many epochs
 	FlipP        float64 // horizontal flip probability
 	EMADecay     float64 // parameter EMA decay (0 disables; ultralytics uses 0.9999)
+	FreezeBN     bool    // keep BatchNorms in eval mode (v1: its "BNs" hold darknet conv biases, batch stats would corrupt them)
 	Seed         int64
 	OutDir       string // checkpoint directory (empty → no saving)
 	Log          io.Writer
@@ -81,7 +82,7 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	if err := EnableGrad(t.Model); err != nil {
 		return nil, err
 	}
-	t.Model.Train(true)
+	t.Model.Train(!cfg.FreezeBN)
 
 	var params []*gotorch.Tensor[float32]
 	for _, p := range t.Model.Parameters() {
