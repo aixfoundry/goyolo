@@ -96,7 +96,7 @@ func (a *AAttn[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape() // [B, C, H, W]
 	b, h, w := s[0], s[2], s[3]
 	n := h * w
-	qkv, err := nn.Call[T](a.qkv, x)
+	qkv, err := nn.Call(a.qkv, x)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (a *AAttn[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	pe, err := nn.Call[T](a.pe, vt)
+	pe, err := nn.Call(a.pe, vt)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +193,7 @@ func (a *AAttn[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](a.proj, sum)
+	return nn.Call(a.proj, sum)
 }
 
 // ABlock is the v12 area-attention block: attn and an MLP, both with
@@ -218,7 +218,7 @@ func NewABlock[T gotorch.DType](dim, numHeads, area int) (*ABlock[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	mlp, err := nn.NewSequential[T](f1, f2)
+	mlp, err := nn.NewSequential(f1, f2)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (b *ABlock[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward applies attention and mlp, each with a residual.
 func (b *ABlock[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	a, err := nn.Call[T](b.attn, x)
+	a, err := nn.Call(b.attn, x)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (b *ABlock[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := nn.Call[T](b.mlp, x)
+	f, err := nn.Call(b.mlp, x)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func NewA2C2f[T gotorch.DType](c1, c2, n int, a2 bool, area int) (*A2C2f[T], err
 				}
 				pair[j] = blk
 			}
-			st, err := nn.NewSequential[T](pair...)
+			st, err := nn.NewSequential(pair...)
 			if err != nil {
 				return nil, err
 			}
@@ -304,7 +304,7 @@ func NewA2C2f[T gotorch.DType](c1, c2, n int, a2 bool, area int) (*A2C2f[T], err
 			stageSeqs[i] = c3k
 		}
 	}
-	f.m, err = nn.NewSequential[T](stageSeqs...)
+	f.m, err = nn.NewSequential(stageSeqs...)
 	if err != nil {
 		return nil, err
 	}
@@ -325,13 +325,13 @@ func (f *A2C2f[T]) Mod() *nn.Module[T] { return &f.Module }
 
 // Forward chains cv1 output through the stages, fuses with cv2.
 func (f *A2C2f[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	h, err := nn.Call[T](f.cv1, x)
+	h, err := nn.Call(f.cv1, x)
 	if err != nil {
 		return nil, err
 	}
 	ys := []*gotorch.Tensor[T]{h}
 	for _, st := range f.stages {
-		h, err = nn.Call[T](st, h)
+		h, err = nn.Call(st, h)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +341,7 @@ func (f *A2C2f[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](f.cv2, cat)
+	return nn.Call(f.cv2, cat)
 }
 
 // New builds the architecture for size and class count (no weights).
@@ -459,7 +459,7 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 	layers = append(layers, goyolo.Layer[T]{From: []int{14, 17, 20}, Module: &det.Module, Multi: det})
 
 	m := &Model[T]{}
-	m.g = goyolo.NewGraph[T](layers)
+	m.g = goyolo.NewGraph(layers)
 	for i := range layers {
 		if err := m.RegisterModule(fmt.Sprint(i), layers[i].Module); err != nil {
 			return nil, err
@@ -487,7 +487,7 @@ func Load[T gotorch.DType](size string, nc int, weightsPath string) (*Model[T], 
 
 // LoadWeights copies an exported safetensors state into the model by name.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
-	return goyolo.LoadStateTensors[T](&m.Module, st)
+	return goyolo.LoadStateTensors(&m.Module, st)
 }
 
 // Forward runs the full network; returns [1, 4+nc, anchors].

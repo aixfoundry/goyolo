@@ -60,7 +60,7 @@ func (a *Attention[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error)
 	b, h, w := s[0], s[2], s[3]
 	n := h * w
 	perHead := a.keyDim*2 + a.headDim
-	qkv, err := nn.Call[T](a.qkv, x)
+	qkv, err := nn.Call(a.qkv, x)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (a *Attention[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error)
 	if err != nil {
 		return nil, err
 	}
-	pe, err := nn.Call[T](a.pe, vmap)
+	pe, err := nn.Call(a.pe, vmap)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (a *Attention[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error)
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](a.proj, sum)
+	return nn.Call(a.proj, sum)
 }
 
 // PSABlock is the v11 Position-Sensitive Attention block: attention plus an
@@ -136,7 +136,7 @@ func NewPSABlock[T gotorch.DType](c int, attnRatio float64, numHeads int) (*PSAB
 	if err != nil {
 		return nil, err
 	}
-	ffn, err := nn.NewSequential[T](f1, f2)
+	ffn, err := nn.NewSequential(f1, f2)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (p *PSABlock[T]) Mod() *nn.Module[T] { return &p.Module }
 
 // Forward applies attention and ffn, each with a residual.
 func (p *PSABlock[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	a, err := nn.Call[T](p.attn, x)
+	a, err := nn.Call(p.attn, x)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (p *PSABlock[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) 
 	if err != nil {
 		return nil, err
 	}
-	f, err := nn.Call[T](p.ffn, x)
+	f, err := nn.Call(p.ffn, x)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func NewC2PSA[T gotorch.DType](c1, c2, n int) (*C2PSA[T], error) {
 		p.blocks = append(p.blocks, blk)
 		stages[i] = blk
 	}
-	p.seq, err = nn.NewSequential[T](stages...)
+	p.seq, err = nn.NewSequential(stages...)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (p *C2PSA[T]) Mod() *nn.Module[T] { return &p.Module }
 
 // Forward splits cv1 output, runs PSA on the second half, fuses.
 func (p *C2PSA[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	halves, err := nn.Call[T](p.cv1, x)
+	halves, err := nn.Call(p.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (p *C2PSA[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](p.cv2, cat)
+	return nn.Call(p.cv2, cat)
 }
 
 // AttnMod exposes the attention block for flat (non-list) registration,

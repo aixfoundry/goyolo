@@ -50,7 +50,7 @@ func (a *AConv[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](a.cv1, p)
+	return nn.Call(a.cv1, p)
 }
 
 // RepConv is the unfused re-parameterized conv: SiLU(3×3 + 1×1 branches
@@ -87,11 +87,11 @@ func (r *RepConv[T]) Mod() *nn.Module[T] { return &r.Module }
 
 // Forward sums both branches and applies SiLU.
 func (r *RepConv[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	a, err := nn.Call[T](r.conv1, x)
+	a, err := nn.Call(r.conv1, x)
 	if err != nil {
 		return nil, err
 	}
-	b, err := nn.Call[T](r.conv2, x)
+	b, err := nn.Call(r.conv2, x)
 	if err != nil {
 		return nil, err
 	}
@@ -134,11 +134,11 @@ func (b *RepBottleneck[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward runs the bottleneck with a residual.
 func (b *RepBottleneck[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y, err := nn.Call[T](b.cv1, x)
+	y, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, err
 	}
-	y, err = nn.Call[T](b.cv2, y)
+	y, err = nn.Call(b.cv2, y)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func NewRepCSP[T gotorch.DType](c1, c2, n int) (*RepCSP[T], error) {
 		c.m = append(c.m, b)
 		stages[i] = b
 	}
-	seq, err := nn.NewSequential[T](stages...)
+	seq, err := nn.NewSequential(stages...)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func (c *RepCSP[T]) Mod() *nn.Module[T] { return &c.Module }
 // Forward runs the C3 pattern: bottlenecks on the cv1 branch, cv2 passes
 // through, concat then cv3 (cv3(cat((m(cv1(x)), cv2(x)), 1))).
 func (c *RepCSP[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	a, err := nn.Call[T](c.cv1, x)
+	a, err := nn.Call(c.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func (c *RepCSP[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 			return nil, err
 		}
 	}
-	b, err := nn.Call[T](c.cv2, x)
+	b, err := nn.Call(c.cv2, x)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func (c *RepCSP[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](c.cv3, cat)
+	return nn.Call(c.cv3, cat)
 }
 
 // ELAN1 is the v9 entry-stage ELAN: four plain convs (1×1 → 3×3 → 3×3 → 1×1)
@@ -262,7 +262,7 @@ func (e *ELAN1[T]) Mod() *nn.Module[T] { return &e.Module }
 
 // Forward runs cv1 halves through cv2/cv3 and projects with cv4.
 func (e *ELAN1[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	halves, err := nn.Call[T](e.cv1, x)
+	halves, err := nn.Call(e.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +270,11 @@ func (e *ELAN1[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	y2, err := nn.Call[T](e.cv2, parts[1])
+	y2, err := nn.Call(e.cv2, parts[1])
 	if err != nil {
 		return nil, err
 	}
-	y3, err := nn.Call[T](e.cv3, y2)
+	y3, err := nn.Call(e.cv3, y2)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (e *ELAN1[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](e.cv4, cat)
+	return nn.Call(e.cv4, cat)
 }
 
 // RepNCSPELAN4 is the CSP-ELAN block.
@@ -318,11 +318,11 @@ func NewRepNCSPELAN4[T gotorch.DType](c1, c2, c3, c4, n int) (*RepNCSPELAN4[T], 
 	if err != nil {
 		return nil, err
 	}
-	cv2, err := nn.NewSequential[T](inner1, tail1)
+	cv2, err := nn.NewSequential(inner1, tail1)
 	if err != nil {
 		return nil, err
 	}
-	cv3, err := nn.NewSequential[T](inner2, tail2)
+	cv3, err := nn.NewSequential(inner2, tail2)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +351,7 @@ func (b *RepNCSPELAN4[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward runs cv1 halves through the two CSP-ELAN arms and projects.
 func (b *RepNCSPELAN4[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	halves, err := nn.Call[T](b.cv1, x)
+	halves, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +371,7 @@ func (b *RepNCSPELAN4[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], err
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](b.cv4, cat)
+	return nn.Call(b.cv4, cat)
 }
 
 // SPPELAN is the v9 spatial pyramid: 1×1 + three max-pools + 1×1.
@@ -407,7 +407,7 @@ func (s *SPPELAN[T]) Mod() *nn.Module[T] { return &s.Module }
 
 // Forward chains cv1 through three max-pools and projects the concat.
 func (s *SPPELAN[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y, err := nn.Call[T](s.cv1, x)
+	y, err := nn.Call(s.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +422,7 @@ func (s *SPPELAN[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](s.cv5, cat)
+	return nn.Call(s.cv5, cat)
 }
 
 // layerSpec mirrors v11's graph plan.
@@ -547,7 +547,7 @@ func New[T gotorch.DType](nc int) (*Model[T], error) {
 	layers = append(layers, goyolo.Layer[T]{From: []int{15, 18, 21}, Module: &det.Module, Multi: det})
 
 	m := &Model[T]{}
-	m.g = goyolo.NewGraph[T](layers)
+	m.g = goyolo.NewGraph(layers)
 	for i := range layers {
 		if err := m.RegisterModule(fmt.Sprint(i), layers[i].Module); err != nil {
 			return nil, err
@@ -558,7 +558,7 @@ func New[T gotorch.DType](nc int) (*Model[T], error) {
 
 // LoadWeights copies an exported safetensors state into the model by name.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
-	return goyolo.LoadStateTensors[T](&m.Module, st)
+	return goyolo.LoadStateTensors(&m.Module, st)
 }
 
 // Forward runs the full network; returns [1, 4+nc, anchors].

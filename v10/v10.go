@@ -159,7 +159,7 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 	layers = append(layers, goyolo.Layer[T]{From: []int{16, 19, 22}, Module: &det.Module, Multi: det})
 
 	m := &Model[T]{}
-	m.g = goyolo.NewGraph[T](layers)
+	m.g = goyolo.NewGraph(layers)
 	for i := range layers {
 		if err := m.RegisterModule(fmt.Sprint(i), layers[i].Module); err != nil {
 			return nil, err
@@ -205,5 +205,5 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 
 // LoadWeights copies an exported safetensors state into the model by name.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
-	return goyolo.LoadStateTensors[T](&m.Module, st)
+	return goyolo.LoadStateTensors(&m.Module, st)
 }

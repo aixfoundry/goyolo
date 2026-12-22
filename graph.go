@@ -51,7 +51,7 @@ func (g *Graph[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		case l.Multi != nil:
 			y, lerr = l.Multi.ForwardList(xs)
 		default:
-			y, lerr = nn.Call[T](l.Single, xs[0])
+			y, lerr = nn.Call(l.Single, xs[0])
 		}
 		if lerr != nil {
 			return nil, fmt.Errorf("goyolo: layer %d: %w", i, lerr)

@@ -503,8 +503,8 @@ func (m *Model[T]) decode(cur *gotorch.Tensor[T], from []int, outs []*gotorch.Te
 		d := feat.Data()
 		for n := range 3 {
 			aw, ah := anchors[lvl][n][0], anchors[lvl][n][1]
-			for j := 0; j < h; j++ {
-				for i := 0; i < w; i++ {
+			for j := range h {
+				for i := range w {
 					at := func(a int) float64 {
 						return atof64(d[(n*(5+nClss)+a)*h*w+j*w+i])
 					}
@@ -564,7 +564,7 @@ func atof64[T gotorch.DType](v T) float64 {
 
 // LoadWeights copies an exported fused state into the model by name.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
-	return goyolo.LoadStateTensors[T](&m.Module, st)
+	return goyolo.LoadStateTensors(&m.Module, st)
 }
 
 // Load builds the model and loads an exported fused safetensors state.
@@ -592,7 +592,7 @@ func DecodeRows[T gotorch.DType](y *gotorch.Tensor[T], confThres float64) []goyo
 	for n := 0; n < s[1]; n++ {
 		row := d[n*s[2] : (n+1)*s[2]]
 		best, bestLogit := 0, math.Inf(-1)
-		for c := 0; c < nClss; c++ {
+		for c := range nClss {
 			if v := atof64(row[5+c]); v > bestLogit {
 				bestLogit, best = v, c
 			}

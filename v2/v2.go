@@ -228,12 +228,12 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		var err error
 		switch {
 		case pl.conv >= 0:
-			y, err = nn.Call[T](m.convs[pl.conv], y)
+			y, err = nn.Call(m.convs[pl.conv], y)
 			if err != nil {
 				return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
 			}
 			if pl.conv < len(m.bns) {
-				if y, err = nn.Call[T](m.bns[pl.conv], y); err != nil {
+				if y, err = nn.Call(m.bns[pl.conv], y); err != nil {
 					return nil, fmt.Errorf("goyolo/v2: row %d: %w", r, err)
 				}
 				out, err = y.LeakyReLU(numV2[T](leakySlope2))
@@ -286,11 +286,11 @@ func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	W2, H2 := w*stride, h*stride
 	in := x.Data()
 	out := make([]T, b*(c*stride*stride)*(h/stride)*(w/stride)) // calloc-sized view buffer, zero tail
-	for bb := 0; bb < b; bb++ {
-		for k := 0; k < c; k++ {
+	for bb := range b {
+		for k := range c {
 			c2, off := k%oc, k/oc
-			for j := 0; j < h; j++ {
-				for i := 0; i < w; i++ {
+			for j := range h {
+				for i := range w {
 					outIdx := i + w*(j+h*(k+c*bb))
 					inIdx := (i*stride + off%stride) + W2*((j*stride+off/stride)+H2*(c2+oc*bb))
 					out[outIdx] = in[inIdx]
@@ -321,24 +321,24 @@ func DecodeRegion[T float32 | float64](y *gotorch.Tensor[T], confThres float64, 
 	w, h := float64(s[3]), float64(s[2])
 	d := y.Data()
 	var out []Det
-	for bb := 0; bb < b; bb++ {
+	for bb := range b {
 		base := bb * numVals * hw
 		for j := 0; j < s[2]; j++ {
 			for i := 0; i < s[3]; i++ {
-				for n := 0; n < numBoxes; n++ {
+				for n := range numBoxes {
 					at := func(c int) float64 { return float64(d[base+(n*numVals+c)*hw+j*s[3]+i]) }
 					obj := float64(sigmoid(at(4)))
 					if obj < confThres {
 						continue
 					}
 					best, bestLogit := 0, math.Inf(-1)
-					for c := 0; c < classes; c++ {
+					for c := range classes {
 						if v := at(5 + c); float64(v) > bestLogit {
 							bestLogit, best = float64(v), c
 						}
 					}
 					sum := 0.0
-					for c := 0; c < classes; c++ {
+					for c := range classes {
 						sum += math.Exp(at(5+c) - bestLogit)
 					}
 					clsScore := math.Exp(at(5+best)-bestLogit) / sum

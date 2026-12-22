@@ -53,7 +53,7 @@ func TestC2PSASteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := goyolo.LoadStateTensors[float32](&cv1.Module, prefixStrip(st, "10.cv1.")); err != nil {
+	if err := goyolo.LoadStateTensors(&cv1.Module, prefixStrip(st, "10.cv1.")); err != nil {
 		t.Fatal(err)
 	}
 	cv1.Train(false)
@@ -72,7 +72,7 @@ func TestC2PSASteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := goyolo.LoadStateTensors[float32](&qkvC.Module, prefixStrip(st, "10.m.0.attn.qkv.")); err != nil {
+	if err := goyolo.LoadStateTensors(&qkvC.Module, prefixStrip(st, "10.m.0.attn.qkv.")); err != nil {
 		t.Fatal(err)
 	}
 	qkvC.Train(false)

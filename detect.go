@@ -77,7 +77,7 @@ func (m *ModuleList[T]) ForwardList(xs []*gotorch.Tensor[T]) ([]*gotorch.Tensor[
 	}
 	ys := make([]*gotorch.Tensor[T], len(xs))
 	for i, x := range xs {
-		y, err := nn.Call[T](m.items[i], x)
+		y, err := nn.Call(m.items[i], x)
 		if err != nil {
 			return nil, err
 		}
@@ -141,7 +141,7 @@ func (d *DFL[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	y, err := nn.Call[T](d.conv, sm)
+	y, err := nn.Call(d.conv, sm)
 	if err != nil {
 		return nil, err
 	}
@@ -202,11 +202,11 @@ func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool) (
 				if err != nil {
 					return nil, err
 				}
-				inner2, err := nn.NewSequential[T](d2, tail)
+				inner2, err := nn.NewSequential(d2, tail)
 				if err != nil {
 					return nil, err
 				}
-				inner1, err := nn.NewSequential[T](d1, head)
+				inner1, err := nn.NewSequential(d1, head)
 				if err != nil {
 					return nil, err
 				}
@@ -214,7 +214,7 @@ func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool) (
 				if err != nil {
 					return nil, err
 				}
-				stages[i], err = nn.NewSequential[T](inner1, inner2, last)
+				stages[i], err = nn.NewSequential(inner1, inner2, last)
 				if err != nil {
 					return nil, err
 				}
@@ -232,12 +232,12 @@ func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool) (
 			if err != nil {
 				return nil, err
 			}
-			stages[i], err = nn.NewSequential[T](head, tail, last)
+			stages[i], err = nn.NewSequential(head, tail, last)
 			if err != nil {
 				return nil, err
 			}
 		}
-		return NewModuleList[T](stages)
+		return NewModuleList(stages)
 	}
 	var err error
 	branchNames := [2]string{"cv2", "cv3"}

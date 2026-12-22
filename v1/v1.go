@@ -251,11 +251,11 @@ func LoadV1Weights[T gotorch.DType](m *Model[T], path string) error {
 func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	m.Debug = m.Debug[:0]
 	for i, cv := range m.convs {
-		y, err := nn.Call[T](cv, x)
+		y, err := nn.Call(cv, x)
 		if err != nil {
 			return nil, err
 		}
-		y, err = nn.Call[T](m.bns[i], y)
+		y, err = nn.Call(m.bns[i], y)
 		if err != nil {
 			return nil, err
 		}
@@ -329,7 +329,7 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		return nil, err
 	}
 	m.Debug = append(m.Debug, flat) // fc input, for golden drill-down
-	return nn.Call[T](m.fc, flat)
+	return nn.Call(m.fc, flat)
 }
 
 // Det is one decoded v1 detection in normalized image coordinates (darknet
@@ -353,13 +353,13 @@ func DecodeDetection[T float32 | float64](y *gotorch.Tensor[T], numBoxes int, co
 	var out []Det
 	for bb := 0; bb < s[0]; bb++ {
 		base := bb * s[1]
-		for i := 0; i < locs; i++ {
+		for i := range locs {
 			row, col := i/7, i%7
-			for n := 0; n < numBoxes; n++ {
+			for n := range numBoxes {
 				conf := float64(d[base+offConf+i*numBoxes+n])
 				xy := func(k int) float64 { return float64(d[base+offBox+(i*numBoxes+n)*4+k]) }
 				best, bestScore := 0, confThres
-				for c := 0; c < classes; c++ {
+				for c := range classes {
 					if sc := conf * float64(d[base+i*classes+c]); sc > bestScore {
 						bestScore, best = sc, c
 					}

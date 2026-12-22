@@ -345,7 +345,7 @@ func nmsCenter[T any](dets []T, get func(T) boxDet, iou float64) []T {
 	for i := range idx {
 		idx[i] = i
 	}
-	for i := 0; i < len(idx); i++ {
+	for i := range idx {
 		for j := i; j > 0 && toC[idx[j]].Score > toC[idx[j-1]].Score; j-- {
 			idx[j], idx[j-1] = idx[j-1], idx[j]
 		}

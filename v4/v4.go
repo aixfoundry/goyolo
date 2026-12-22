@@ -78,7 +78,7 @@ func atois(m map[string]string, key string) []int {
 		return nil
 	}
 	var out []int
-	for _, part := range strings.Split(v, ",") {
+	for part := range strings.SplitSeq(v, ",") {
 		if n, err := strconv.Atoi(strings.TrimSpace(part)); err == nil {
 			out = append(out, n)
 		}
@@ -149,7 +149,7 @@ func parseCfg(path string) (rows []row, netW, netH int, err error) {
 		case "yolo":
 			r.kind = rowYolo
 			r.mask = atois(cur, "mask")
-			for _, part := range strings.Split(cur["anchors"], ",") {
+			for part := range strings.SplitSeq(cur["anchors"], ",") {
 				if f, e := strconv.ParseFloat(strings.TrimSpace(part), 64); e == nil {
 					r.anchors = append(r.anchors, f)
 				}
@@ -163,7 +163,7 @@ func parseCfg(path string) (rows []row, netW, netH int, err error) {
 		rows = append(rows, r)
 		cur = nil
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
@@ -183,7 +183,7 @@ func parseCfg(path string) (rows []row, netW, netH int, err error) {
 	flush()
 	// [net] section carries width/height but is not a graph row; it is the
 	// first section, so it was dropped by the default case above.
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "width=") {
 			netW, _ = strconv.Atoi(line[6:])
@@ -511,7 +511,7 @@ func (m *Model[T]) DecodeYolo(confThres float64, imW, imH int) []Det {
 						continue
 					}
 					best, bestLogit := 0, math.Inf(-1)
-					for c := 0; c < classes; c++ {
+					for c := range classes {
 						if v := at(5 + c); v > bestLogit {
 							bestLogit, best = v, c
 						}

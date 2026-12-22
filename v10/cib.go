@@ -40,11 +40,11 @@ func (r *RepVGGDW[T]) Mod() *nn.Module[T] { return &r.Module }
 
 // Forward adds both branches and applies SiLU.
 func (r *RepVGGDW[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	a, err := nn.Call[T](r.conv, x)
+	a, err := nn.Call(r.conv, x)
 	if err != nil {
 		return nil, err
 	}
-	b, err := nn.Call[T](r.conv1, x)
+	b, err := nn.Call(r.conv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func NewCIB[T gotorch.DType](c1, c2 int, shortcut, lk bool) (*CIB[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	seq, err := nn.NewSequential[T](d1, pw1, rep, pw2, d2)
+	seq, err := nn.NewSequential(d1, pw1, rep, pw2, d2)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (b *CIB[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward runs the conv stack with an optional residual.
 func (b *CIB[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y, err := nn.Call[T](b.cv1, x)
+	y, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func NewC2fCIB[T gotorch.DType](c1, c2, n int, shortcut, lk bool) (*C2fCIB[T], e
 		b.items = append(b.items, item)
 		stages[i] = item
 	}
-	seq, err := nn.NewSequential[T](stages...)
+	seq, err := nn.NewSequential(stages...)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (b *C2fCIB[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward threads the cv1 halves through the CIBs and projects.
 func (b *C2fCIB[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	halves, err := nn.Call[T](b.cv1, x)
+	halves, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -192,5 +192,5 @@ func (b *C2fCIB[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](b.cv2, cat)
+	return nn.Call(b.cv2, cat)
 }

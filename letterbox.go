@@ -147,9 +147,9 @@ func LoadImageLetterbox(path string, w, h int) (*gotorch.Tensor[float32], error)
 	// pass 1: horizontal into [nw, sh]; pass 2: vertical into [nw, nh]
 	ws, hs := float32(sw-1)/float32(nw-1), float32(sh-1)/float32(nh-1)
 	part := make([]float32, nw*sh*3)
-	for c := 0; c < 3; c++ {
+	for c := range 3 {
 		get := plane(c)
-		for y := 0; y < sh; y++ {
+		for y := range sh {
 			for x := 0; x < nw; x++ {
 				var v float32
 				if x == nw-1 {
@@ -165,9 +165,9 @@ func LoadImageLetterbox(path string, w, h int) (*gotorch.Tensor[float32], error)
 		}
 	}
 	out := make([]float32, 3*w*h)
-	for c := 0; c < 3; c++ {
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
+	for c := range 3 {
+		for y := range h {
+			for x := range w {
 				out[(c*h+y)*w+x] = 0.5 // letterbox_image pads gray .5
 			}
 		}
@@ -175,13 +175,13 @@ func LoadImageLetterbox(path string, w, h int) (*gotorch.Tensor[float32], error)
 			sy := float32(y) * hs
 			iy := int(sy)
 			dy := sy - float32(iy)
-			for x := 0; x < w; x++ {
+			for x := range w {
 				out[(c*h+y)*w+x] = (1 - dy) * part[(c*sh+iy)*nw+x]
 			}
 			if y == nh-1 {
 				continue
 			}
-			for x := 0; x < w; x++ {
+			for x := range w {
 				out[(c*h+y)*w+x] += dy * part[(c*sh+iy+1)*nw+x]
 			}
 		}
@@ -189,9 +189,9 @@ func LoadImageLetterbox(path string, w, h int) (*gotorch.Tensor[float32], error)
 	// embed centered: darknet writes the resized block at ((w-nw)/2, (h-nh)/2)
 	ox, oy := (w-nw)/2, (h-nh)/2
 	final := make([]float32, 3*w*h)
-	for c := 0; c < 3; c++ {
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
+	for c := range 3 {
+		for y := range h {
+			for x := range w {
 				final[(c*h+y)*w+x] = 0.5 // letterbox_image pads gray .5
 			}
 		}

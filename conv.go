@@ -81,11 +81,11 @@ func (c *Conv[T]) Mod() *nn.Module[T] { return &c.Module }
 
 // Forward runs conv → bn → (SiLU when act).
 func (c *Conv[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y, err := nn.Call[T](c.conv, x)
+	y, err := nn.Call(c.conv, x)
 	if err != nil {
 		return nil, err
 	}
-	y, err = nn.Call[T](c.bn, y)
+	y, err = nn.Call(c.bn, y)
 	if err != nil {
 		return nil, err
 	}

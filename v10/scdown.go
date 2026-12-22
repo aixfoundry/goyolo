@@ -42,9 +42,9 @@ func (b *SCDown[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward projects then downsamples (cv2(cv1(x))).
 func (b *SCDown[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y, err := nn.Call[T](b.cv1, x)
+	y, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, fmt.Errorf("goyolo/v10: scdown cv1: %w", err)
 	}
-	return nn.Call[T](b.cv2, y)
+	return nn.Call(b.cv2, y)
 }

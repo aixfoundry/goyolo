@@ -108,7 +108,7 @@ func nmsSort(dets []Det, thresh float64) []Det {
 	for i := range idx {
 		idx[i] = i
 	}
-	for i := 0; i < len(idx); i++ { // insertion sort by score desc, stable
+	for i := range idx { // insertion sort by score desc, stable
 		for j := i; j > 0 && dets[idx[j]].Score > dets[idx[j-1]].Score; j-- {
 			idx[j], idx[j-1] = idx[j-1], idx[j]
 		}

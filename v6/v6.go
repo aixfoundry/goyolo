@@ -742,8 +742,8 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		h := sd[2]
 		wd := sd[3]
 		stride := float64(strides[lvl])
-		for j := 0; j < h; j++ {
-			for i := 0; i < wd; i++ {
+		for j := range h {
+			for i := range wd {
 				cell := j*wd + i
 				row := rows[off*85 : (off+1)*85]
 				lt0 := atof64(prD[cell])
@@ -771,7 +771,7 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 
 // LoadWeights copies an exported deployed state into the model by name.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
-	return goyolo.LoadStateTensors[T](&m.Module, st)
+	return goyolo.LoadStateTensors(&m.Module, st)
 }
 
 // Load builds the model and loads an exported deployed safetensors state.

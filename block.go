@@ -46,11 +46,11 @@ func (b *Bottleneck[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward runs cv2(cv1(x)) plus the residual when add.
 func (b *Bottleneck[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y, err := nn.Call[T](b.cv1, x)
+	y, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, err
 	}
-	y, err = nn.Call[T](b.cv2, y)
+	y, err = nn.Call(b.cv2, y)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut b
 		b.items = append(b.items, item)
 		stages[i] = item
 	}
-	b.seq, err = nn.NewSequential[T](stages...)
+	b.seq, err = nn.NewSequential(stages...)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (b *C3k2[T]) Mod() *nn.Module[T] { return &b.Module }
 
 // Forward threads the cv1 halves through the inner blocks and projects.
 func (b *C3k2[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	halves, err := nn.Call[T](b.cv1, x)
+	halves, err := nn.Call(b.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (b *C3k2[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](b.cv2, cat)
+	return nn.Call(b.cv2, cat)
 }
 
 // C3k is the v11 inner composite: a C3 graph whose branches chain n
@@ -185,7 +185,7 @@ func NewC3k[T gotorch.DType](c1, c2, n int, shortcut bool) (*C3k[T], error) {
 		c.botts = append(c.botts, bn)
 		stages[i] = bn
 	}
-	seq, err := nn.NewSequential[T](stages...)
+	seq, err := nn.NewSequential(stages...)
 	if err != nil {
 		return nil, err
 	}
@@ -209,11 +209,11 @@ func (c *C3k[T]) Mod() *nn.Module[T] { return &c.Module }
 
 // Forward runs cv3(cat(m(cv1(x)), cv2(x))).
 func (c *C3k[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y1, err := nn.Call[T](c.cv1, x)
+	y1, err := nn.Call(c.cv1, x)
 	if err != nil {
 		return nil, err
 	}
-	y2, err := nn.Call[T](c.cv2, x)
+	y2, err := nn.Call(c.cv2, x)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func (c *C3k[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](c.cv3, cat)
+	return nn.Call(c.cv3, cat)
 }
 
 // C3 is the ultralytics v5-family CSP block: cv1/cv2 projections, n chained
@@ -264,7 +264,7 @@ func NewC3[T gotorch.DType](c1, c2, n int, shortcut bool) (*C3[T], error) {
 		c.botts = append(c.botts, bn)
 		stages[i] = bn
 	}
-	c.seq, err = nn.NewSequential[T](stages...)
+	c.seq, err = nn.NewSequential(stages...)
 	if err != nil {
 		return nil, err
 	}
@@ -288,11 +288,11 @@ func (c *C3[T]) Mod() *nn.Module[T] { return &c.Module }
 
 // Forward runs cv3(cat(m(cv1(x)), cv2(x))).
 func (c *C3[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y1, err := nn.Call[T](c.cv1, x)
+	y1, err := nn.Call(c.cv1, x)
 	if err != nil {
 		return nil, err
 	}
-	y2, err := nn.Call[T](c.cv2, x)
+	y2, err := nn.Call(c.cv2, x)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func (c *C3[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](c.cv3, cat)
+	return nn.Call(c.cv3, cat)
 }
 
 // SPPF is the ultralytics Spatial Pyramid Pooling-Fast: cv1, three stacked
@@ -345,7 +345,7 @@ func (s *SPPF[T]) Mod() *nn.Module[T] { return &s.Module }
 
 // Forward pools three times and concatenates y0..y3.
 func (s *SPPF[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	y0, err := nn.Call[T](s.cv1, x)
+	y0, err := nn.Call(s.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -363,5 +363,5 @@ func (s *SPPF[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](s.cv2, cat)
+	return nn.Call(s.cv2, cat)
 }

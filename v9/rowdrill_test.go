@@ -38,7 +38,7 @@ func TestRowDrill(t *testing.T) {
 	if _, err := m.Forward(x); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 23; i++ {
+	for i := range 23 {
 		key := fmt.Sprintf("l%d", i)
 		want, ok := golden[key]
 		if !ok {

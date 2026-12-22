@@ -54,7 +54,7 @@ func (p *PSA[T]) Mod() *nn.Module[T] { return &p.Module }
 
 // Forward runs cv1 → split → attention/ffn → concat → cv2.
 func (p *PSA[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	halves, err := nn.Call[T](p.cv1, x)
+	halves, err := nn.Call(p.cv1, x)
 	if err != nil {
 		return nil, err
 	}
@@ -70,5 +70,5 @@ func (p *PSA[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call[T](p.cv2, cat)
+	return nn.Call(p.cv2, cat)
 }
