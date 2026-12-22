@@ -183,6 +183,12 @@ func NewDetectReg[T gotorch.DType](ch []int, nc int, strides []int, dw bool, reg
 	return newDetect[T](ch, nc, strides, dw, false, regMax, false)
 }
 
+// NewDetectDual is NewDetect with the one2one training branch of the
+// end-to-end heads built and registered (reg_max 16, DFL path).
+func NewDetectDual[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Detect[T], error) {
+	return newDetect[T](ch, nc, strides, dw, false, 16, true)
+}
+
 // NewDetectRegDual is NewDetectReg with the one2one training branch of the
 // end-to-end heads (torch one2one_cv2/one2one_cv3) built and registered, so
 // a full-checkpoint state loads by name.

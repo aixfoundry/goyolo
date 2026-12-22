@@ -8,7 +8,6 @@ package v10
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
@@ -33,7 +32,9 @@ type layerSpec[T gotorch.DType] struct {
 // Model is a built v10 network.
 type Model[T gotorch.DType] struct {
 	nn.Module[T]
-	g *goyolo.Graph[T]
+	g      *goyolo.Graph[T]
+	det    *goyolo.Detect[T]
+	headIn []int
 }
 
 // New builds the architecture for size and class count (no weights).
@@ -152,14 +153,13 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 			ch22 = ch
 		}
 	}
-	det, err := goyolo.NewDetect[T]([]int{ch16, ch19, ch22}, nc, []int{8, 16, 32}, true)
+	det, err := goyolo.NewDetectDual[T]([]int{ch16, ch19, ch22}, nc, []int{8, 16, 32}, true)
 	if err != nil {
 		return nil, err
 	}
 	layers = append(layers, goyolo.Layer[T]{From: []int{16, 19, 22}, Module: &det.Module, Multi: det})
 
-	m := &Model[T]{}
-	m.g = goyolo.NewGraph(layers)
+	m := &Model[T]{g: goyolo.NewGraph(layers), det: det, headIn: []int{16, 19, 22}}
 	for i := range layers {
 		if err := m.RegisterModule(fmt.Sprint(i), layers[i].Module); err != nil {
 			return nil, err
@@ -179,14 +179,6 @@ func Load[T gotorch.DType](size string, nc int, weightsPath string) (*Model[T], 
 	if err != nil {
 		return nil, err
 	}
-	// ultralytics 8.4 serves inference from the one2many branch (cv2/cv3);
-	// drop the unused one2one training keys so the strict loader sees only
-	// the consumed ones.
-	for k := range st {
-		if strings.HasPrefix(k, "23.one2one_cv2.") || strings.HasPrefix(k, "23.one2one_cv3.") {
-			delete(st, k)
-		}
-	}
 	if err := m.LoadWeights(st); err != nil {
 		return nil, err
 	}
@@ -195,6 +187,19 @@ func Load[T gotorch.DType](size string, nc int, weightsPath string) (*Model[T], 
 
 func makeDivisible(v float64, d int) int {
 	return int(math.Ceil(v/float64(d))) * d
+}
+
+// ForwardTrainE2E runs to the raw head outputs for the training loss: the
+// one2many head outputs plus the one2one branch on detached features.
+func (m *Model[T]) ForwardTrainE2E(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+	if _, err := m.g.ForwardN(x, m.g.Len()-1); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	xs := make([]*gotorch.Tensor[T], len(m.headIn))
+	for i, f := range m.headIn {
+		xs[i] = m.g.Output(f)
+	}
+	return m.det.ForwardListTrainDual(xs)
 }
 
 // Forward runs the graph; output is the raw [B, 4+nc, A] head tensor (the

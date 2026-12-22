@@ -158,7 +158,7 @@ go test ./...
   与参考实现（ultralytics 预测框：分数 ≤0.02、框 ≤5px；v1/v2/v4 与 darknet 二进制
   按类别 + 中心距配对）必须逐框对上，无漏检、无多检。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
-- **训练 parity**（v8n / v11n / v12n / v26n，`train.RunGate`/`RunGateE2E` 共享 runner）：官方权重、
+- **训练 parity**（v8n / v10n / v11n / v12n / v26n，`train.RunGate`/`RunGateE2E` 共享 runner）：官方权重、
   2×640 合成批、v8DetectionLoss（TaskAlignedAssigner + BCE/CIoU/DFL）train 模式
   多步 SGD 与 PyTorch 对比——step-0 全部梯度（逐张量 L2 范数 rtol 2e-2 + 绝对
   下限 1e-4）、step-0 更新后全部权重/缓冲（atol 1e-3 / rtol 1e-2）、step-0/1
