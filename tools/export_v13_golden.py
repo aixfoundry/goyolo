@@ -19,7 +19,7 @@ from pathlib import Path
 import torch
 from safetensors.torch import save_file
 
-sys.path.insert(0, "/home/pana/go/src/github.com/iMoonLab-yolov13")
+sys.path.insert(0, "/home/pana/go/src/github.com/iMoonLab/yolov13")
 from ultralytics import YOLO  # noqa: E402
 
 pt = Path(sys.argv[1] if len(sys.argv) > 1 else "yolov13n.pt")

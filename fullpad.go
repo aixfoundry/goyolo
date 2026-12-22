@@ -76,13 +76,14 @@ func NewFullPADTunnel[T gotorch.DType]() (*FullPAD_Tunnel[T], error) {
 // Mod exposes the embedded module base for registration.
 func (t *FullPAD_Tunnel[T]) Mod() *nn.Module[T] { return &t.Module }
 
-// ForwardList computes x[0] + gate·x[1] (the scalar gate is read out — a
-// 0-dim×4-D broadcast is not a gotorch kernel path).
+// ForwardList computes x[0] + gate·x[1]. The gate multiplies as a 0-dim
+// tensor (recorded op) so its gradient flows during training — a scalar
+// read-out would silently detach the gate from the optimizer.
 func (t *FullPAD_Tunnel[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	if len(xs) != 2 || t.gate == nil || len(t.gate.Shape()) != 0 || len(t.gate.Data()) != 1 {
-		return nil, fmt.Errorf("goyolo: fullpad tunnel wants 2 inputs and a loaded scalar gate")
+	if len(xs) != 2 || t.gate == nil || len(t.gate.Shape()) != 0 {
+		return nil, fmt.Errorf("goyolo: fullpad tunnel wants 2 inputs and a scalar gate")
 	}
-	y, err := xs[1].MulS(num[T](fnum[T](t.gate.Data()[0])))
+	y, err := xs[1].Mul(t.gate)
 	if err != nil {
 		return nil, err
 	}

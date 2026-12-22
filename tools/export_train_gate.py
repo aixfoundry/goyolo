@@ -14,14 +14,26 @@ Usage: python3 tools/export_train_gate.py [yolo11n.pt ...]
 Requires the ultralytics >= 8.4 venv (gotorch-py3-ul wrapper).
 """
 import json
+import os
 import sys
 from pathlib import Path
+
+# optional: a vendored ultralytics fork on sys.path first (iMoonLab yolov13
+# checkpoints pickle classes from their own fork, plain 8.4 cannot load them)
+fork = os.environ.get("ULTRALYTICS_FORK", "")
+if fork:
+    sys.path.insert(0, fork)
+FORKED = bool(fork)  # 8.3.x-style forks: train forward returns the raw level list
 
 import torch
 from safetensors.torch import save_file
 from ultralytics import YOLO
 from ultralytics.utils import IterableSimpleNamespace
-from ultralytics.utils.loss import E2ELoss, v8DetectionLoss
+from ultralytics.utils.loss import v8DetectionLoss
+try:  # older forks (iMoonLab yolov13 = 8.3.x) predate E2ELoss
+    from ultralytics.utils.loss import E2ELoss
+except ImportError:
+    E2ELoss = None
 from ultralytics.utils.tal import make_anchors, dist2bbox
 
 out = Path(__file__).resolve().parent.parent / "testdata"
@@ -39,6 +51,8 @@ for arg in sys.argv[1:]:
         p.requires_grad = True  # checkpoint load freezes params
     net.args = IterableSimpleNamespace(**{**net.args, "box": 7.5, "cls": 0.5, "dfl": 1.5})
     e2e = hasattr(net.model[-1], "one2one_cv2")
+    if e2e and E2ELoss is None:
+        raise SystemExit("e2e checkpoint requires an ultralytics with E2ELoss")
     loss_fn = E2ELoss(net) if e2e else v8DetectionLoss(net, tal_topk=10)
     # initial full state (deploy exports strip the one2one training branch)
     sd_init = {k: v.float().contiguous() for k, v in net.model.state_dict().items()}
@@ -65,15 +79,33 @@ for arg in sys.argv[1:]:
             # head-only backward reference on the one2many branch (bisects
             # model vs loss backward); the one2one loss runs detached anyway
             om = preds["one2many"] if e2e else preds
-            hb = om["boxes"].detach().clone().requires_grad_(True)
-            hs = om["scores"].detach().clone().requires_grad_(True)
             om_loss = loss_fn.one2many if e2e else loss_fn
-            loss2, _ = om_loss({"boxes": hb, "scores": hs, "feats": om["feats"]}, batch)
-            loss2.sum().backward()
-            save_file({"head_box_grad": hb.grad, "head_cls_grad": hs.grad},
-                      out / f"{tag}_head_grads.safetensors")
+            if FORKED:
+                # 8.3-style raw list: split each level into detached box/cls
+                # leaves; grads concat per level into the [b, c, A] layout Go
+                # produces
+                box_leaves, cls_leaves = [], []
+                for xi in om:
+                    bx = xi[:, :64].detach().clone().requires_grad_(True)
+                    cs = xi[:, 64:].detach().clone().requires_grad_(True)
+                    box_leaves.append(bx)
+                    cls_leaves.append(cs)
+                raw2 = [torch.cat((bx, cs), 1) for bx, cs in zip(box_leaves, cls_leaves)]
+                loss2, _ = om_loss(raw2, batch)
+                loss2.sum().backward()
+                hb_grad = torch.cat([bx.grad.view(bx.shape[0], 64, -1) for bx in box_leaves], 2)
+                hc_grad = torch.cat([cs.grad.view(cs.shape[0], cs.shape[1], -1) for cs in cls_leaves], 2)
+                save_file({"head_box_grad": hb_grad, "head_cls_grad": hc_grad},
+                          out / f"{tag}_head_grads.safetensors")
+            else:
+                hb = om["boxes"].detach().clone().requires_grad_(True)
+                hs = om["scores"].detach().clone().requires_grad_(True)
+                loss2, _ = om_loss({"boxes": hb, "scores": hs, "feats": om["feats"]}, batch)
+                loss2.sum().backward()
+                save_file({"head_box_grad": hb.grad, "head_cls_grad": hs.grad},
+                          out / f"{tag}_head_grads.safetensors")
         loss, detach = loss_fn(preds, batch)
-        if not e2e:
+        if not e2e and not FORKED:
             # assignment diagnostics for Go-side parity debugging
             feats = preds["feats"]
             anchor_points, stride_tensor = make_anchors(feats, loss_fn.stride, 0.5)
@@ -92,6 +124,8 @@ for arg in sys.argv[1:]:
                        raw_box=float(loss[0]) / 7.5 / b_, raw_cls=float(loss[1]) / 0.5 / b_,
                        raw_dfl=float(loss[2]) / 1.5 / b_)
         else:
+            dbg = {}
+        if e2e:
             om_d = loss_fn.one2many(preds["one2many"], batch)[1]
             oo_d = loss_fn.one2one(preds["one2one"], batch)[1]
             arr = lambda d: [float(d["box_loss"]), float(d["cls_loss"]),
@@ -111,11 +145,15 @@ for arg in sys.argv[1:]:
         if step == 0:
             sd0 = {k: v.float().contiguous() for k, v in net.model.state_dict().items()}
             save_file(sd0, out / f"{tag}_train_step0.safetensors")
-        d = {k: float(v) for k, v in detach.items()}
-        dfl = d.get("dfl_loss", d.get("l1_loss"))  # reg_max=1 heads name it l1_loss
-        items.append({"box_loss": d["box_loss"], "cls_loss": d["cls_loss"],
-                      "dfl_loss": dfl, "dbg": dbg})
-        print(f"{tag} step {step}: {d} total={float(total):.4f}")
+        if isinstance(detach, dict):
+            d = {k: float(v) for k, v in detach.items()}
+            dfl = d.get("dfl_loss", d.get("l1_loss"))  # reg_max=1 heads name it l1_loss
+            triple = (d["box_loss"], d["cls_loss"], dfl)
+        else:
+            triple = tuple(float(v) for v in detach)  # 8.3 forks return the raw [3] tensor
+        items.append({"box_loss": triple[0], "cls_loss": triple[1],
+                      "dfl_loss": triple[2], "dbg": dbg})
+        print(f"{tag} step {step}: {triple} total={float(total):.4f}")
 
     sd = {"gate_input": x}
     sd.update({k: v.float().contiguous() for k, v in net.model.state_dict().items()})
