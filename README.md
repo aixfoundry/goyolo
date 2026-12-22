@@ -1,7 +1,7 @@
 # goyolo
 
 YOLO 家族的纯 Go 实现聚合库，基于 [gotorch](../gotorch)（零第三方依赖、纯 Go 张量库）。
-覆盖 v1–v12 与最新的 v26 共 13 个版本，每个版本带真权重数值 parity 门禁与检测配对测试。
+覆盖 v1–v13 与最新的 v26 共 14 个版本，每个版本带真权重数值 parity 门禁与检测配对测试。
 各版本以包名组织：`v1/`、`v3/`、`v8/`、…；共享的块库、图 runner、权重加载、NMS、
 letterbox 预处理在根包 `goyolo`。
 
@@ -26,9 +26,11 @@ v9/              # YOLOv9-t（ELAN-GELAN：RepNCSPELAN4 + AConv + SPPELAN）装�
 v10/             # YOLOv10（SCDown + C2fCIB/CIB + PSA + one2one light head）装配 + 权重加载
 v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加载
 v12/             # YOLO12 n/s/m/l/x（A2C2f 面注意力：AAttn/ABlock + C3k 阶段）装配 + 权重加载
+v13/             # YOLOv13 n/s/l/x（iMoonLab：DSConv/DSC3k2 轻量块 + 超图 HyperACE +
+                 # FullPAD 门控隧道 + 分离 qk/v 面注意力 A2C2f）装配 + 权重加载
 v26/             # YOLO26 n/s/m/l/x（v11 拓扑 + SPPF 变体 + attn-C3k2 P5 + 无 DFL 头，
                  # reg_max=1 直接回归）装配 + 权重加载
-cmd/yolo/        # CLI：单图推理 + 计时（v3–v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
+cmd/yolo/        # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 docs/            # 算法图解：每个版本的架构动图（SVG/SMIL），见 docs/README.md
 tools/           # fetch_weights.sh（从 HF 拉取全部权重）、export_weights.py、
@@ -42,7 +44,7 @@ tools/           # fetch_weights.sh（从 HF 拉取全部权重）、export_weig
 
 ```bash
 # 1) 下载权重到 testdata/（全部或按版本）
-tools/fetch_weights.sh               # 全部 13 个版本
+tools/fetch_weights.sh               # 全部 14 个版本
 tools/fetch_weights.sh v7 v8         # 指定版本
 
 # 国内直连（无需代理）
@@ -64,10 +66,11 @@ curl -L -o testdata/yolov7.safetensors \
 CLI 各版本示例：
 
 ```bash
-# safetensors 版本（v3/v5/v6/v7/v8/v9/v10/v11/v12/v26）
+# safetensors 版本（v3/v5/v6/v7/v8/v9/v10/v11/v12/v13/v26）
 go run ./cmd/yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg
 go run ./cmd/yolo -model v6 -weights testdata/yolov6n.safetensors -image bus.jpg
 go run ./cmd/yolo -model v26 -weights testdata/yolo26n.safetensors -image bus.jpg
+go run ./cmd/yolo -model v13 -weights testdata/yolov13n.safetensors -image bus.jpg
 
 # darknet 权重版本（v1/v2/v4）
 go run ./cmd/yolo -model v4 -weights testdata/yolov4.weights -image dog.jpg
@@ -101,6 +104,7 @@ for _, d := range dets {
 ```bash
 python3 tools/export_weights.py yolov8n.pt       # ultralytics 家族（v3u/v5/v8–v12）
 python3 tools/export_v26_golden.py yolo26n.pt    # v26（需 ultralytics >= 8.4，剥 one2one 头）
+python3 tools/export_v13_golden.py yolov13n.pt   # v13（需 iMoonLab/yolov13 checkout 在 sys.path）
 python3 tools/export_v6_golden.py -w yolov6n.pt  # v6（需 meituan/YOLOv6 在 sys.path）
 python3 tools/export_v7_golden.py -w yolov7.pt   # v7（需 WongKinYiu/yolov7 在 sys.path）
 ```
@@ -115,7 +119,7 @@ YOLOv7/v3u/v4/v1 前向延迟（本机 32 线程）：
 | YOLOv3u @640 | 4.5s | 1.8s |
 | YOLOv4 @608 | 4.2s | 2.5s |
 | YOLOv1 @448 | 0.89s | 0.32s |
-| v8/v9/v10/v11/v12/v26-n @640 | 0.4–0.7s | — |
+| v8/v9/v10/v11/v12/v13/v26-n @640 | 0.4–1.1s | — |
 
 decode + NMS 约 2.5ms。PyTorch CPU（oneDNN，4 线程）在同机约快 2–4×——差距来自
 FMA 与打包微内核；gotorch 的位级 parity 契约（RNE mul/add 分离、严格左折累加）是
@@ -140,14 +144,14 @@ go test ./...
 
 权重缺失的测试自动 skip；`tools/fetch_weights.sh` 下载后全部启用。
 
-- **Golden parity**（`TestGoldenV1`…`TestGoldenYolo12n` / `TestGoldenYolo26n`，全版本）：逐层对照
+- **Golden parity**（`TestGoldenV1`…`TestGoldenYolo12n` / `Yolo13n` / `Yolo26n`，全版本）：逐层对照
   PyTorch 参考实现输出，torch.testing 风格 allclose（atol 1e-2 / rtol 2e-2）。
   v1/v2 的合成权重门禁由 `tools/make_v1_weights.py` / `make_v2_weights.py`
   再生（同结构、数值随机的 darknet 格式权重）。
 - **真实权重 parity**（`TestGoldenV1Real` / `TestGoldenV2Real` / `TestGoldenV4Real`
   等）：同样的门禁跑在官方发布的权重上。
 - **检测配对**（`TestBusJpgParity` / `TestDogJpgDarknetParity`，v1/v2/v4/v6/v7/
-  v8/v9/v10/v12/v26）：端到端 parity——letterbox → 前向 → 解码 → NMS → 坐标还原，
+  v8/v9/v10/v12/v13/v26）：端到端 parity——letterbox → 前向 → 解码 → NMS → 坐标还原，
   与参考实现（ultralytics 预测框：分数 ≤0.02、框 ≤5px；v1/v2/v4 与 darknet 二进制
   按类别 + 中心距配对）必须逐框对上，无漏检、无多检。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。

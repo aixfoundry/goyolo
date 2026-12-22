@@ -91,6 +91,30 @@ func NewC3k2Attn[T gotorch.DType](c1, c2, n int, c3k bool, e float64, shortcut b
 }
 
 func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut, attn bool) (*C3k2[T], error) {
+	return newC3k2G[T](c1, c2, n, e, func(hidden int) (nn.Forwarder[T], error) {
+		switch {
+		case attn:
+			// ultralytics Bottleneck defaults to e=0.5 here (hidden = c/2).
+			bn, err := NewBottleneckE[T](hidden, hidden, 3, 3, 0.5, shortcut)
+			if err != nil {
+				return nil, err
+			}
+			blk, err := NewPSABlock[T](hidden, 0.5, max(hidden/64, 1))
+			if err != nil {
+				return nil, err
+			}
+			return nn.NewSequential(bn, blk)
+		case c3k:
+			return NewC3k[T](hidden, hidden, 2, shortcut)
+		default:
+			return NewBottleneckE[T](hidden, hidden, 3, 3, be, shortcut)
+		}
+	})
+}
+
+// newC3k2G builds the C2f graph (split cv1, n caller-made inner blocks,
+// full concat, cv2) shared by C3k2/C2f and the v13 DSC3k2.
+func newC3k2G[T gotorch.DType](c1, c2, n int, e float64, mk func(hidden int) (nn.Forwarder[T], error)) (*C3k2[T], error) {
 	hidden := int(float64(c2) * e)
 	cv1, err := NewConv[T](c1, 2*hidden, 1, 1, 0, true)
 	if err != nil {
@@ -103,28 +127,7 @@ func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut, 
 	b := &C3k2[T]{cv1: cv1, cv2: cv2}
 	stages := make([]nn.Forwarder[T], n)
 	for i := range n {
-		var item nn.Forwarder[T]
-		switch {
-		case attn:
-			// ultralytics Bottleneck defaults to e=0.5 here (hidden = c/2).
-			bn, err := NewBottleneckE[T](hidden, hidden, 3, 3, 0.5, shortcut)
-			if err != nil {
-				return nil, err
-			}
-			blk, err := NewPSABlock[T](hidden, 0.5, max(hidden/64, 1))
-			if err != nil {
-				return nil, err
-			}
-			seq, err := nn.NewSequential(bn, blk)
-			if err != nil {
-				return nil, err
-			}
-			item = seq
-		case c3k:
-			item, err = NewC3k[T](hidden, hidden, 2, shortcut)
-		default:
-			item, err = NewBottleneckE[T](hidden, hidden, 3, 3, be, shortcut)
-		}
+		item, err := mk(hidden)
 		if err != nil {
 			return nil, err
 		}

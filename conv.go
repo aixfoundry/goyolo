@@ -31,6 +31,18 @@ func num[T gotorch.DType](v float64) T {
 	}
 }
 
+// fnum is num's inverse: a dtype scalar to float64 (same any-switch).
+func fnum[T gotorch.DType](v T) float64 {
+	switch any(v).(type) {
+	case float32:
+		return float64(any(v).(float32))
+	case float64:
+		return any(v).(float64)
+	default:
+		return 0
+	}
+}
+
 // Conv is the ultralytics Conv block: bias-free Conv2d + BatchNorm2d +
 // SiLU (act=false keeps the block linear, e.g. SPPF's cv1).
 type Conv[T gotorch.DType] struct {
@@ -53,6 +65,11 @@ func NewDWConv[T gotorch.DType](inC, outC, k, s, p int, act bool) (*Conv[T], err
 // NewDWConvBias is NewDWConv with a conv bias term (the v12 AAttn pe).
 func NewDWConvBias[T gotorch.DType](inC, outC, k, s, p int, act bool) (*Conv[T], error) {
 	return newConvG[T](inC, outC, k, s, p, inC, act, true)
+}
+
+// NewConvG is NewConv with explicit groups (v13's grouped stem convs).
+func NewConvG[T gotorch.DType](inC, outC, k, s, p, groups int, act bool) (*Conv[T], error) {
+	return newConvG[T](inC, outC, k, s, p, groups, act, false)
 }
 
 func newConvG[T gotorch.DType](inC, outC, k, s, p, groups int, act, bias bool) (*Conv[T], error) {
