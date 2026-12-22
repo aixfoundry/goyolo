@@ -201,10 +201,8 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 		return fail(err)
 	}
 	clsLoss := txx(scores.t).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
-		// ReduceSum (not none+Sum): gotorch's BCE backward seeds the
-		// per-element chain only for the sum/mean reductions
-		return gotorch.BceWithLogitsLoss(t, targetT, gotorch.ReduceSum)
-	}).divs(tsSum).muls(float32(l.clsGain))
+		return gotorch.BceWithLogitsLoss(t, targetT, gotorch.ReduceNone)
+	}).sum().divs(tsSum).muls(float32(l.clsGain))
 	if !clsLoss.ok() {
 		return fail(clsLoss.err)
 	}
