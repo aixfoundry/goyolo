@@ -22,7 +22,9 @@ type layerSpec[T gotorch.DType] struct {
 // Model is a built v3 network.
 type Model[T gotorch.DType] struct {
 	nn.Module[T]
-	g *goyolo.Graph[T]
+	g      *goyolo.Graph[T]
+	det    *goyolo.Detect[T]
+	headIn []int
 }
 
 // New builds the architecture for the class count (no weights). The size
@@ -163,8 +165,7 @@ func New[T gotorch.DType](_ string, nc int) (*Model[T], error) {
 	}
 	layers = append(layers, goyolo.Layer[T]{From: []int{27, 22, 15}, Module: &det.Module, Multi: det})
 
-	m := &Model[T]{}
-	m.g = goyolo.NewGraph(layers)
+	m := &Model[T]{g: goyolo.NewGraph(layers), det: det, headIn: []int{27, 22, 15}}
 	for i := range layers {
 		if err := m.RegisterModule(fmt.Sprint(i), layers[i].Module); err != nil {
 			return nil, err
@@ -183,6 +184,20 @@ func chsAt(chs []int, i, f int) int {
 }
 
 // Load builds the model and copies an exported safetensors state in by name.
+// ForwardTrain runs to the raw head outputs for the training loss: box
+// distribution logits [b, regMax*4, A], class logits [b, nc, A] and the
+// per-level (h, w) feature shapes.
+func (m *Model[T]) ForwardTrain(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+	if _, err := m.g.ForwardN(x, m.g.Len()-1); err != nil {
+		return nil, nil, nil, err
+	}
+	xs := make([]*gotorch.Tensor[T], len(m.headIn))
+	for i, f := range m.headIn {
+		xs[i] = m.g.Output(f)
+	}
+	return m.det.ForwardListTrain(xs)
+}
+
 func Load[T gotorch.DType](size string, nc int, weightsPath string) (*Model[T], error) {
 	m, err := New[T](size, nc)
 	if err != nil {

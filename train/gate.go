@@ -37,6 +37,8 @@ type GatePaths struct {
 	StateATol  float64 // post-step-0 weights/buffers atol
 	MaxDiff    float64 // final weights per-tensor max |Δ| bound
 	StepLr     float64 // lr from step 1 on (0 → 1e-4); see RunGate
+	LossATol   float64 // per-step loss items atol (0 → 1e-2)
+	LossRTol   float64 // per-step loss items rtol (0 → 2e-2)
 }
 
 // goldenJSON mirrors tools/export_train_gate.py's output.
@@ -170,12 +172,29 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 	targets := gateTargets(golden)
 	loss := NewDetectionLoss(p.NC, p.RegMax, p.Strides)
 
+	// defaults (fill per field — versions override individual tolerances)
 	if p.GradATol == 0 {
 		// conv-backward kernel accumulation noise reaches ~2e-3 absolute on
 		// v12-scale attention matmuls (elements near zero make rtol moot);
-		// real backward bugs are orders larger. MaxDiff covers the frozen-in
-		// step-0 kernel deviation (~1.1e-3 observed) plus lr-1e-4 tail noise
-		p.GradATol, p.GradRTol, p.StateATol, p.MaxDiff = 2e-3, 2e-2, 1e-3, 3e-3
+		// real backward bugs are orders larger
+		p.GradATol = 2e-3
+	}
+	if p.GradRTol == 0 {
+		p.GradRTol = 2e-2
+	}
+	if p.StateATol == 0 {
+		p.StateATol = 1e-3
+	}
+	if p.MaxDiff == 0 {
+		// covers the frozen-in step-0 kernel deviation (~1.1e-3 on v12) plus
+		// the lr-1e-4 tail noise; large-kernel versions override higher
+		p.MaxDiff = 3e-3
+	}
+	if p.LossATol == 0 {
+		p.LossATol = 1e-2
+	}
+	if p.LossRTol == 0 {
+		p.LossRTol = 2e-2
 	}
 	if p.StepLr == 0 {
 		p.StepLr = 1e-4
@@ -236,9 +255,8 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 		// 2 the trajectory is chaotic (kernel noise crosses align-metric
 		// orderings — torch vs a ±1e-4-perturbed itself diverges the same
 		// way), so those losses are reported, not gated
-		const atol, rtol = 1e-2, 2e-2
 		for i, got := range items {
-			if step <= 1 && math.Abs(got-want[i]) > atol+rtol*math.Abs(want[i]) {
+			if step <= 1 && math.Abs(got-want[i]) > p.LossATol+p.LossRTol*math.Abs(want[i]) {
 				t.Errorf("step %d loss[%d] = %f, want %f", step, i, got, want[i])
 			} else if step > 1 {
 				t.Logf("step %d loss[%d] = %f (want %f, advisory)", step, i, got, want[i])
@@ -427,6 +445,9 @@ func RunGateE2E(t *testing.T, load func() (GateDualModel, error), p GatePaths) {
 	if p.GradATol == 0 {
 		p.GradATol, p.GradRTol, p.StateATol, p.MaxDiff = 2e-3, 2e-2, 1e-3, 3e-3
 	}
+	if p.LossATol == 0 {
+		p.LossATol, p.LossRTol = 1e-2, 2e-2
+	}
 	if p.StepLr == 0 {
 		p.StepLr = 1e-4
 	}
@@ -501,14 +522,13 @@ func RunGateE2E(t *testing.T, load func() (GateDualModel, error), p GatePaths) {
 		}
 		om := golden.Steps[step].Dbg.OM
 		oo := [3]float64{golden.Steps[step].BoxLoss, golden.Steps[step].ClsLoss, golden.Steps[step].DflLoss}
-		const atol, rtol = 1e-2, 2e-2
 		for i, got := range itemsOM {
-			if step <= 1 && math.Abs(got-om[i]) > atol+rtol*math.Abs(om[i]) {
+			if step <= 1 && math.Abs(got-om[i]) > p.LossATol+p.LossRTol*math.Abs(om[i]) {
 				t.Errorf("step %d om loss[%d] = %f, want %f", step, i, got, om[i])
 			}
 		}
 		for i, got := range itemsOO {
-			if step <= 1 && math.Abs(got-oo[i]) > atol+rtol*math.Abs(oo[i]) {
+			if step <= 1 && math.Abs(got-oo[i]) > p.LossATol+p.LossRTol*math.Abs(oo[i]) {
 				t.Errorf("step %d oo loss[%d] = %f, want %f", step, i, got, oo[i])
 			}
 		}
