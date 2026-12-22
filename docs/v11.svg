@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1e293b"/></marker>
+  </defs>
+  <rect width="960" height="540" fill="#f8fafc"/>
+  <text x="30" y="42" font-size="24" fill="#0f172a" font-weight="bold">YOLO11 · C3k2 + C2PSA（位置敏感注意力）+ 精炼头（2024）</text>
+  <text x="30" y="66" font-size="13" fill="#475569">在 v8 骨架上的三处升级：更细的 C3k2 分块、最深层的空间注意力 C2PSA、参数更少的解耦头；推理流程与 v8 相同</text>
+
+  <!-- C3k2 -->
+  <text x="30" y="98" font-size="14" fill="#0f172a" font-weight="bold">C3k2：C2f 的 split 之后接两种块——普通 Bottleneck 或 C3k</text>
+  <g transform="translate(40,112)">
+    <rect width="90" height="60" rx="6" fill="#e2e8f0" stroke="#64748b"/>
+    <text x="45" y="34" font-size="12" text-anchor="middle" fill="#334155">输入</text>
+    <rect x="125" width="70" height="60" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+    <text x="160" y="34" font-size="11" text-anchor="middle" fill="#334155">1×1 split ½</text>
+    <g transform="translate(230,0)">
+      <rect width="90" height="26" rx="4" fill="#e2e8f0" stroke="#64748b"/><text x="45" y="18" font-size="10" text-anchor="middle" fill="#334155">Bottleneck</text>
+      <rect y="34" width="90" height="26" rx="4" fill="#e2e8f0" stroke="#64748b"/><text x="45" y="52" font-size="10" text-anchor="middle" fill="#334155">C3k（深阶段用）</text>
+    </g>
+    <g transform="translate(355,0)">
+      <rect width="130" height="60" rx="6" fill="#e2e8f0" stroke="#64748b"/>
+      <text x="65" y="26" font-size="12" text-anchor="middle" fill="#334155">Concat（全中继态）</text>
+      <text x="65" y="44" font-size="11" text-anchor="middle" fill="#334155">→ 1×1 融合</text>
+    </g>
+    <g stroke="#1e293b" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M92,30 H121 M197,30 H226 M322,30 H351"/>
+    </g>
+    <circle r="4" fill="#1e293b"><animateMotion dur="2s" repeatCount="indefinite" path="M96,30 H118 M200,30 H222 M326,30 H348"/></circle>
+    <text x="500" y="26" font-size="12" fill="#475569">C3k：3×3 换成 C3(k=3×3 的小卷积核)瓶颈——</text>
+    <text x="500" y="46" font-size="12" fill="#475569">浅层用 Bottleneck（速度），深层用 C3k</text>
+    <text x="500" y="66" font-size="12" fill="#475569">（感受野与精度）；ELAN 式全中继拼接保留</text>
+  </g>
+
+  <!-- C2PSA -->
+  <text x="30" y="215" font-size="14" fill="#0f172a" font-weight="bold">C2PSA：SPPF 之后的深层模块——位置敏感空间注意力（替换 v8 的 C2）</text>
+  <g transform="translate(40,230)">
+    <rect width="110" height="60" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+    <text x="55" y="26" font-size="12" text-anchor="middle" fill="#334155">SPPF 输出</text>
+    <text x="55" y="46" font-size="11" text-anchor="middle" fill="#334155">20×20（最深、最省）</text>
+    <rect x="145" width="150" height="60" rx="6" fill="#e2e8f0" stroke="#64748b"/>
+    <text x="220" y="26" font-size="12" text-anchor="middle" fill="#334155">PSA：通道对半切开</text>
+    <text x="220" y="46" font-size="11" text-anchor="middle" fill="#334155">一半过注意力，一半直连</text>
+    <rect x="330" width="180" height="60" rx="6" fill="#cbd5e1" stroke="#64748b"/>
+    <text x="420" y="26" font-size="12" text-anchor="middle" fill="#334155">MHSA：QKV 1×1 + 多头注意力</text>
+    <text x="420" y="46" font-size="11" text-anchor="middle" fill="#334155">10×10 区域注意力（降算力）</text>
+    <rect x="545" width="130" height="60" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+    <text x="610" y="34" font-size="12" text-anchor="middle" fill="#334155">Concat + 1×1 融合</text>
+    <g stroke="#1e293b" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M122,30 H141 M297,30 H326 M512,30 H541"/>
+    </g>
+    <circle r="4" fill="#1e293b"><animateMotion dur="2s" repeatCount="indefinite" path="M126,30 H138 M301,30 H322 M516,30 H538"/></circle>
+    <text x="690" y="26" font-size="12" fill="#475569">为什么只放最深层：注意力是 O(L²)，</text>
+    <text x="690" y="46" font-size="12" fill="#475569">放在 20×20 而不是 80×80 上，</text>
+    <text x="690" y="66" font-size="12" fill="#475569">计算量差 16 倍——全局上下文</text>
+    <text x="690" y="86" font-size="12" fill="#475569">几乎白拿</text>
+  </g>
+
+  <!-- 头部 -->
+  <text x="30" y="330" font-size="14" fill="#0f172a" font-weight="bold">Head：v8 式 anchor-free 解耦头 + DFL（DWConv 精简、nc 通道数下调）</text>
+  <g transform="translate(40,345)">
+    <rect width="130" height="50" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+    <text x="65" y="21" font-size="12" text-anchor="middle" fill="#334155">三尺度特征</text>
+    <text x="65" y="39" font-size="11" text-anchor="middle" fill="#334155">80×80 / 40×40 / 20×20</text>
+    <rect x="170" width="150" height="50" rx="6" fill="#e2e8f0" stroke="#64748b"/>
+    <text x="245" y="21" font-size="12" text-anchor="middle" fill="#334155">cv2 回归支（DWConv）</text>
+    <text x="245" y="39" font-size="11" text-anchor="middle" fill="#334155">4×16 通道 → DFL 期望</text>
+    <rect x="170" y="60" width="150" height="50" rx="6" fill="#f1f5f9" stroke="#64748b"/>
+    <text x="245" y="81" font-size="12" text-anchor="middle" fill="#334155">cv3 分类支</text>
+    <text x="245" y="99" font-size="11" text-anchor="middle" fill="#334155">nc 通道（通道数较 v8 下调）</text>
+    <g stroke="#1e293b" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M132,20 L166,20 M132,30 L166,78"/>
+    </g>
+    <rect x="360" width="220" height="50" rx="6" fill="#e2e8f0" stroke="#64748b"/>
+    <text x="470" y="21" font-size="12" text-anchor="middle" fill="#334155">每格 1 预测 + TAL 分配（同 v8）</text>
+    <text x="470" y="39" font-size="11" text-anchor="middle" fill="#334155">推理：Sigmoid → 过滤 → NMS</text>
+    <g stroke="#1e293b" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M322,42 L356,42"/>
+    </g>
+    <circle r="4" fill="#1e293b"><animateMotion dur="2s" repeatCount="indefinite" path="M326,42 L352,42"/></circle>
+  </g>
+
+  <!-- 对比 v8 -->
+  <g transform="translate(40,470)">
+    <rect width="420" height="56" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="210" y="22" font-size="12" text-anchor="middle" fill="#334155" font-weight="bold">与 v8 的差异（三处）</text>
+    <text x="210" y="44" font-size="11" text-anchor="middle" fill="#475569">C2f→C3k2（深阶段 C3k 瓶颈）· C2→C2PSA · 头部 DWConv 化 + 通道精简</text>
+    <rect x="440" width="460" height="56" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="670" y="22" font-size="12" text-anchor="middle" fill="#334155" font-weight="bold">效果</text>
+    <text x="670" y="44" font-size="11" text-anchor="middle" fill="#475569">同精度参数更少、推理更快；goyolo 实测 yolo11n 0.50s 前向</text>
+  </g>
+  <text x="30" y="530" font-size="12" fill="#475569">goyolo/v11：C3k2/C2PSA/DWConv 头块库 + 表驱动装配；加载导出的 yolo11n.safetensors；golden parity + mAP parity 0.585 vs 0.582</text>
+</svg>

@@ -28,6 +28,7 @@ v11/             # YOLO11 n/s/m/l/x（C3k2/C2PSA/DWConv 头）装配 + 权重加
 v12/             # YOLO12 n/s/m/l/x（A2C2f 面注意力：AAttn/ABlock + C3k 阶段）装配 + 权重加载
 cmd/yolo/        # CLI：单图推理 + 计时（v3–v12 吃 safetensors，v1/v2/v4 吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
+docs/            # 算法图解：每个版本的架构动图（SVG/SMIL），见 docs/README.md
 tools/           # fetch_weights.sh（从 HF 拉取全部权重）、export_weights.py、
                  # eval_map.py、make_v1+v2_weights.py、export_v1+v2+v4+v6+v7_golden.py
 ```

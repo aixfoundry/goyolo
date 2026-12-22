@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#134e4a"/></marker>
+  </defs>
+  <rect width="960" height="540" fill="#ecfdf5"/>
+  <text x="30" y="42" font-size="24" fill="#042f2e" font-weight="bold">YOLOv10 · NMS-free：双重标签分配 + 一对一头条（2024）</text>
+  <text x="30" y="66" font-size="13" fill="#475569">去掉 NMS 的推理：训练时两个头同时工作——o2m 头给足监督，o2o 头负责真正输出；结构上用 SCDown/CIB/PSA 压延迟</text>
+
+  <!-- 双头 -->
+  <text x="30" y="98" font-size="14" fill="#042f2e" font-weight="bold">双重标签分配（训练期）：一对多 + 一对一，权重一致</text>
+  <g transform="translate(40,112)">
+    <rect width="150" height="70" rx="6" fill="#ccfbf1" stroke="#14b8a6"/>
+    <text x="75" y="26" font-size="12" text-anchor="middle" fill="#134e4a">主干 + 颈部特征</text>
+    <text x="75" y="46" font-size="11" text-anchor="middle" fill="#134e4a">同一份特征喂两个头</text>
+    <rect x="200" y="0" width="200" height="70" rx="6" fill="#99f6e4" stroke="#0d9488"/>
+    <text x="300" y="26" font-size="12" text-anchor="middle" fill="#134e4a">一对多头（o2m，用于推理）</text>
+    <text x="300" y="48" font-size="11" text-anchor="middle" fill="#134e4a">TAL：一个 GT 配多个正样本 → 学习丰富</text>
+    <rect x="200" y="80" width="200" height="70" rx="6" fill="#99f6e4" stroke="#0d9488"/>
+    <text x="300" y="106" font-size="12" text-anchor="middle" fill="#134e4a">一对一头（o2o，训练专用）</text>
+    <text x="300" y="128" font-size="11" text-anchor="middle" fill="#134e4a">一个 GT 只配一个最优正样本 → 免 NMS</text>
+    <g stroke="#134e4a" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M152,28 H196 M152,44 L196,112"/>
+    </g>
+    <rect x="430" y="0" width="180" height="70" rx="6" fill="#5eead4" stroke="#0d9488"/>
+    <text x="520" y="26" font-size="12" text-anchor="middle" fill="#134e4a">一致匹配损失</text>
+    <text x="520" y="48" font-size="11" text-anchor="middle" fill="#134e4a">同步度量：让 o2o 的「最优样本」</text>
+    <text x="520" y="66" font-size="11" text-anchor="middle" fill="#134e4a">与 o2m 头的排名对齐</text>
+    <g stroke="#134e4a" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M402,35 H426 M402,115 L426,55"/>
+    </g>
+    <circle r="4" fill="#134e4a"><animateMotion dur="2s" repeatCount="indefinite" path="M156,28 H192"/></circle>
+    <circle r="4" fill="#134e4a"><animateMotion dur="2s" begin="0.8s" repeatCount="indefinite" path="M156,48 L194,108"/></circle>
+    <text x="630" y="35" font-size="12" fill="#57534e">推理时只保留 o2o 头：每目标</text>
+    <text x="630" y="55" font-size="12" fill="#57534e">恰好一个框，天然无重复，</text>
+    <text x="630" y="75" font-size="12" fill="#57534e">省去 NMS 及其延迟抖动；</text>
+    <text x="630" y="95" font-size="12" fill="#57534e">端到端延迟降低（尤其边缘设备）</text>
+  </g>
+
+  <!-- SCDown / CIB / PSA -->
+  <text x="30" y="300" font-size="14" fill="#042f2e" font-weight="bold">结构瘦身三件套（延迟导向设计）</text>
+  <g transform="translate(40,315)">
+    <rect width="280" height="120" rx="6" fill="#ccfbf1" stroke="#14b8a6"/>
+    <text x="140" y="24" font-size="13" text-anchor="middle" fill="#134e4a" font-weight="bold">SCDown 空间-通道解耦下采样</text>
+    <rect x="20" y="36" width="110" height="26" rx="4" fill="#99f6e4" stroke="#0d9488"/>
+    <text x="75" y="54" font-size="11" text-anchor="middle" fill="#134e4a">1×1 点卷积（降通道）</text>
+    <rect x="150" y="36" width="110" height="26" rx="4" fill="#99f6e4" stroke="#0d9488"/>
+    <text x="205" y="54" font-size="11" text-anchor="middle" fill="#134e4a">3×3 深度卷积（降分辨率）</text>
+    <text x="140" y="86" font-size="11" text-anchor="middle" fill="#134e4a">先用 1×1 降通道、再用 depthwise 降分辨率</text>
+    <text x="140" y="104" font-size="11" text-anchor="middle" fill="#134e4a">对比 stride-2 常规卷积：少一倍 FLOPs</text>
+    <rect x="300" width="280" height="120" rx="6" fill="#ccfbf1" stroke="#14b8a6"/>
+    <text x="440" y="24" font-size="13" text-anchor="middle" fill="#134e4a" font-weight="bold">CIB 紧凑倒置块</text>
+    <rect x="320" y="36" width="240" height="26" rx="4" fill="#99f6e4" stroke="#0d9488"/>
+    <text x="440" y="54" font-size="11" text-anchor="middle" fill="#134e4a">depthwise 3×3 → 1×1 扩张 → 1×1 收缩</text>
+    <text x="440" y="86" font-size="11" text-anchor="middle" fill="#134e4a">倒置瓶颈（MBConv）去掉冗余的</text>
+    <text x="440" y="104" font-size="11" text-anchor="middle" fill="#134e4a">空间卷积与 shortcut，作为主干的堆叠单元</text>
+    <rect x="600" width="300" height="120" rx="6" fill="#ccfbf1" stroke="#14b8a6"/>
+    <text x="750" y="24" font-size="13" text-anchor="middle" fill="#134e4a" font-weight="bold">PSA 位置切片注意力</text>
+    <rect x="620" y="36" width="260" height="26" rx="4" fill="#99f6e4" stroke="#0d9488"/>
+    <text x="750" y="54" font-size="11" text-anchor="middle" fill="#134e4a">通道切一半做多头注意力，另一半直连</text>
+    <text x="750" y="86" font-size="11" text-anchor="middle" fill="#134e4a">只放在 SPPF 之后的最深层（分辨率最低处），</text>
+    <text x="750" y="104" font-size="11" text-anchor="middle" fill="#134e4a">全局建模的成本几乎不变</text>
+  </g>
+
+  <rect x="30" y="470" width="900" height="60" rx="6" fill="#f0fdfa" stroke="#5eead4"/>
+  <text x="45" y="492" font-size="12" fill="#134e4a">goyolo/v10：SCDown/CIB/PSA 块库 + v10n 表驱动装配；加载导出的 yolov10n.safetensors（推理图无 o2m 分支、无 NMS）</text>
+  <text x="45" y="512" font-size="12" fill="#134e4a">输出即最终检测：one2one 头每目标单框 → Sigmoid 置信度过滤 → 无 NMS 直接出结果；golden parity + bus.jpg 配对</text>
+</svg>

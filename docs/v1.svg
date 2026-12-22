@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#c2410c"/>
+    </marker>
+  </defs>
+  <rect width="960" height="540" fill="#fafaf9"/>
+  <text x="30" y="42" font-size="24" fill="#1c1917" font-weight="bold">YOLOv1 · You Only Look Once（2016）</text>
+  <text x="30" y="66" font-size="13" fill="#57534e">把检测当作单一回归问题：一次前向直接输出所有框与类别，无锚框、无候选、全局上下文（全连接层）</text>
+
+  <!-- 主流程 -->
+  <rect x="30" y="90" width="120" height="90" rx="8" fill="#fde68a" stroke="#d97706"/>
+  <text x="90" y="125" font-size="13" text-anchor="middle" fill="#78350f">输入</text>
+  <text x="90" y="145" font-size="13" text-anchor="middle" fill="#78350f">448×448×3</text>
+
+  <rect x="185" y="90" width="150" height="90" rx="8" fill="#bae6fd" stroke="#0284c7"/>
+  <text x="260" y="118" font-size="13" text-anchor="middle" fill="#075985">24 个卷积层</text>
+  <text x="260" y="138" font-size="11" text-anchor="middle" fill="#075985">GoogLeNet 式 1×1 降维</text>
+  <text x="260" y="156" font-size="11" text-anchor="middle" fill="#075985">→ 7×7×1024</text>
+
+  <rect x="370" y="90" width="150" height="90" rx="8" fill="#d9f99d" stroke="#65a30d"/>
+  <text x="445" y="118" font-size="13" text-anchor="middle" fill="#365314">2 个全连接层</text>
+  <text x="445" y="138" font-size="11" text-anchor="middle" fill="#365314">4096 + Dropout</text>
+  <text x="445" y="156" font-size="11" text-anchor="middle" fill="#365314">展平 → 全局上下文</text>
+
+  <rect x="555" y="90" width="150" height="90" rx="8" fill="#fecaca" stroke="#dc2626"/>
+  <text x="630" y="118" font-size="13" text-anchor="middle" fill="#7f1d1d">检测层输出</text>
+  <text x="630" y="138" font-size="11" text-anchor="middle" fill="#7f1d1d">7×7×30 张量</text>
+  <text x="630" y="156" font-size="11" text-anchor="middle" fill="#7f1d1d">Sigmoid 激活</text>
+
+  <rect x="740" y="90" width="190" height="90" rx="8" fill="#e9d5ff" stroke="#7c3aed"/>
+  <text x="835" y="118" font-size="13" text-anchor="middle" fill="#4c1d95">解码 + NMS</text>
+  <text x="835" y="138" font-size="11" text-anchor="middle" fill="#4c1d95">B 框/格 → 98 框</text>
+  <text x="835" y="156" font-size="11" text-anchor="middle" fill="#4c1d95">conf·cls → 类别 NMS</text>
+
+  <g stroke="#c2410c" stroke-width="2" marker-end="url(#a)">
+    <line x1="150" y1="135" x2="183" y2="135"/>
+    <line x1="335" y1="135" x2="368" y2="135"/>
+    <line x1="520" y1="135" x2="553" y2="135"/>
+    <line x1="705" y1="135" x2="738" y2="135"/>
+  </g>
+  <!-- 流动数据点 -->
+  <circle r="5" fill="#c2410c">
+    <animateMotion dur="3s" repeatCount="indefinite" path="M160,135 H360 M525,135 H550 M710,135 H735"/>
+  </circle>
+
+  <!-- 7x7 网格演示 -->
+  <text x="30" y="225" font-size="15" fill="#1c1917" font-weight="bold">7×7 网格预测：每个格子直接回归 B 个框 + 20 类分数</text>
+  <g transform="translate(60,245)" stroke="#d6d3d1" fill="#fef3c7">
+    <rect width="210" height="210"/>
+    <path d="M30,0 V210 M60,0 V210 M90,0 V210 M120,0 V210 M150,0 V210 M180,0 V210 M0,30 H210 M0,60 H210 M0,90 H210 M0,120 H210 M0,150 H210 M0,180 H210" stroke="#fcd34d" fill="none"/>
+    <!-- 目标格子 -->
+    <rect x="90" y="90" width="30" height="30" fill="#fb923c" stroke="#c2410c">
+      <animate attributeName="fill" values="#fb923c;#f97316;#fb923c" dur="1.5s" repeatCount="indefinite"/>
+    </rect>
+    <!-- 两个预测框 -->
+    <rect x="88" y="86" width="96" height="120" fill="none" stroke="#dc2626" stroke-width="2">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="100" y="98" width="66" height="80" fill="none" stroke="#7c3aed" stroke-width="2" stroke-dasharray="6 3"/>
+    <text x="96" y="80" font-size="11" fill="#dc2626">框 1 (x,y,w,h,conf)</text>
+    <text x="168" y="102" font-size="11" fill="#7c3aed">框 2</text>
+    <text x="30" y="106" font-size="11" fill="#9a3412">格子中心=目标中心 → 负责预测</text>
+  </g>
+
+  <g transform="translate(320,245)">
+    <text font-size="13" fill="#1c1917" font-weight="bold">每格输出 30 维向量</text>
+    <g transform="translate(0,20)">
+      <rect width="60" height="34" rx="4" fill="#fecaca" stroke="#dc2626"/>
+      <text x="30" y="14" font-size="10" text-anchor="middle" fill="#7f1d1d">x,y,w,h</text>
+      <text x="30" y="28" font-size="10" text-anchor="middle" fill="#7f1d1d">conf ×B</text>
+      <rect x="66" width="144" height="34" rx="4" fill="#d9f99d" stroke="#65a30d"/>
+      <text x="138" y="14" font-size="10" text-anchor="middle" fill="#365314">20 个类别条件概率</text>
+      <text x="138" y="28" font-size="10" text-anchor="middle" fill="#365314">P(class|object)</text>
+      <text x="220" y="22" font-size="12" fill="#57534e">= 7×7×30</text>
+    </g>
+    <text y="90" font-size="12" fill="#57534e">损失：坐标平方误差 + IoU 加权置信度 + 分类交叉熵</text>
+    <text y="112" font-size="12" fill="#57534e">宽高取 √ 抵消大小框的误差权重差</text>
+    <text y="134" font-size="12" fill="#57534e">局限：小目标/密集群组召回差（每格只预测有限个目标）</text>
+  </g>
+
+  <!-- 底部说明 -->
+  <rect x="30" y="480" width="900" height="44" rx="6" fill="#f5f5f4" stroke="#d6d3d1"/>
+  <text x="45" y="500" font-size="12" fill="#44403c">goyolo/v1：darknet cfg 转写（24 conv + [local] + connected），直接加载 darknet .weights，</text>
+  <text x="45" y="516" font-size="12" fill="#44403c">letterbox → 前向 → region 式解码 → per-class NMS；golden parity + 与 darknet 二进制逐框配对</text>
+</svg>

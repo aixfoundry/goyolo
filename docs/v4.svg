@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1e40af"/></marker>
+  </defs>
+  <rect width="960" height="540" fill="#eff6ff"/>
+  <text x="30" y="42" font-size="24" fill="#172554" font-weight="bold">YOLOv4 · CSPDarknet53 + Mish + SPP + PANet（2020）</text>
+  <text x="30" y="66" font-size="13" fill="#475569">三大关键：CSP 跨阶段部分连接（降算力提精度）、Mish 平滑激活、SPP + PANet 双向特征融合；3×[yolo] 头多锚框</text>
+
+  <!-- CSP -->
+  <text x="30" y="98" font-size="14" fill="#172554" font-weight="bold">CSP（Cross Stage Partial）：特征一半过块、一半直连，再拼接</text>
+  <g transform="translate(40,112)">
+    <rect width="120" height="66" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="60" y="24" font-size="12" text-anchor="middle" fill="#1e3a8a">输入特征</text>
+    <text x="60" y="42" font-size="11" text-anchor="middle" fill="#1e3a8a">（来自下层）</text>
+    <rect x="150" y="6" width="80" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="190" y="23" font-size="11" text-anchor="middle" fill="#1e3a8a">trans 1×1（一半）</text>
+    <rect x="150" y="38" width="80" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="190" y="55" font-size="11" text-anchor="middle" fill="#1e3a8a">trans 1×1（直连）</text>
+    <rect x="260" y="6" width="110" height="24" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="315" y="23" font-size="11" text-anchor="middle" fill="#1e3a8a">若干 Bottleneck</text>
+    <g transform="translate(400,0)">
+      <rect width="120" height="66" rx="6" fill="#bfdbfe" stroke="#2563eb"/>
+      <text x="60" y="24" font-size="12" text-anchor="middle" fill="#1e3a8a">Concat</text>
+      <text x="60" y="42" font-size="11" text-anchor="middle" fill="#1e3a8a">→ 1×1 过渡卷积</text>
+    </g>
+    <g stroke="#1e40af" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M120,18 L146,18 M232,18 H256 M232,50 L396,50 M372,18 L396,32"/>
+    </g>
+    <path d="M120,50 H146" stroke="#1e40af" stroke-width="2" marker-end="url(#a)"/>
+    <circle r="4" fill="#1e40af"><animateMotion dur="2s" repeatCount="indefinite" path="M125,18 H252 M236,18 H254"/></circle>
+    <circle r="4" fill="#1e40af"><animateMotion dur="2s" begin="0.8s" repeatCount="indefinite" path="M125,50 H392"/></circle>
+    <text x="540" y="24" font-size="12" fill="#475569">梯度流分流 → 复用计算、</text>
+    <text x="540" y="44" font-size="12" fill="#475569">减少显存与重复梯度信息；</text>
+    <text x="540" y="64" font-size="12" fill="#475569">CSPDarknet53 主干每个阶段</text>
+    <text x="540" y="84" font-size="12" fill="#475569">都是此结构（goyolo/v4 用</text>
+    <text x="540" y="104" font-size="12" fill="#475569">cfg 解析逐层装配）</text>
+  </g>
+
+  <!-- Mish -->
+  <text x="30" y="215" font-size="14" fill="#172554" font-weight="bold">Mish 激活（主干全程）</text>
+  <g transform="translate(50,228)">
+    <rect width="180" height="90" fill="#f8fafc" stroke="#cbd5e1"/>
+    <path d="M0,60 C30,60 55,54 75,42 C95,32 110,24 130,20 C150,16 168,14 180,13" fill="none" stroke="#2563eb" stroke-width="3"/>
+    <path d="M0,60 H180" stroke="#94a3b8" stroke-dasharray="4 3"/>
+    <text x="8" y="50" font-size="10" fill="#64748b">0</text>
+    <text x="90" y="82" font-size="11" fill="#475569">x·tanh(softplus(x)) = x·tanh(ln(1+eˣ))</text>
+  </g>
+  <text x="250" y="265" font-size="12" fill="#475569">比 ReLU/LeakyReLU 更平滑、允许轻微负值流过，深层更稳；</text>
+  <text x="250" y="286" font-size="12" fill="#475569">goyolo 位级复刻 softplus+tanh（torch 钉值），simd 下仍并行</text>
+
+  <!-- SPP -->
+  <text x="30" y="330" font-size="14" fill="#172554" font-weight="bold">SPP：同一特征并行 5/9/13 最大池化后拼接（感受野金字塔）</text>
+  <g transform="translate(50,345)">
+    <rect width="100" height="60" rx="6" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="50" y="34" font-size="12" text-anchor="middle" fill="#1e3a8a">512 通道</text>
+    <g stroke="#1e40af" stroke-width="2" fill="none">
+      <path d="M100,15 H130 M100,30 H130 M100,45 H130"/>
+    </g>
+    <g transform="translate(135,0)">
+      <rect y="0" width="70" height="18" rx="3" fill="#dbeafe" stroke="#2563eb"/><text x="35" y="13" font-size="10" text-anchor="middle" fill="#1e3a8a">maxpool 5</text>
+      <rect y="21" width="70" height="18" rx="3" fill="#dbeafe" stroke="#2563eb"/><text x="35" y="34" font-size="10" text-anchor="middle" fill="#1e3a8a">maxpool 9</text>
+      <rect y="42" width="70" height="18" rx="3" fill="#dbeafe" stroke="#2563eb"/><text x="35" y="55" font-size="10" text-anchor="middle" fill="#1e3a8a">maxpool 13</text>
+    </g>
+    <g transform="translate(220,0)">
+      <rect width="90" height="60" rx="6" fill="#bfdbfe" stroke="#2563eb"/>
+      <text x="45" y="26" font-size="12" text-anchor="middle" fill="#1e3a8a">Concat 2048</text>
+      <text x="45" y="44" font-size="11" text-anchor="middle" fill="#1e3a8a">→ 1×1/3×3 压缩</text>
+    </g>
+    <g stroke="#1e40af" stroke-width="2" marker-end="url(#a)" fill="none">
+      <path d="M205,10 H216 M205,30 H216 M205,50 H216 M310,30 H330"/>
+    </g>
+    <circle r="4" fill="#1e40af"><animateMotion dur="1.8s" repeatCount="indefinite" path="M105,15 H128"/></circle>
+    <circle r="4" fill="#1e40af"><animateMotion dur="1.8s" begin="0.6s" repeatCount="indefinite" path="M105,30 H128"/></circle>
+    <circle r="4" fill="#1e40af"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite" path="M105,45 H128"/></circle>
+    <text x="330" y="26" font-size="12" fill="#475569">三种感受野并行（非 SPPF 的串行等价式），</text>
+    <text x="330" y="46" font-size="12" fill="#475569">同一位置聚合多尺度上下文</text>
+  </g>
+
+  <!-- PANet -->
+  <text x="30" y="440" font-size="14" fill="#172554" font-weight="bold">Neck：PANet——FPN 自顶向下之后再自底向上强化</text>
+  <g transform="translate(50,455)">
+    <rect width="150" height="34" rx="6" fill="#fecaca" stroke="#dc2626"/>
+    <text x="75" y="22" font-size="11" text-anchor="middle" fill="#7f1d1d">P5 19×19 ↓ 自顶向下</text>
+    <rect x="170" width="150" height="34" rx="6" fill="#fed7aa" stroke="#ea580c"/>
+    <text x="245" y="22" font-size="11" text-anchor="middle" fill="#7c2d12">P4 38×38</text>
+    <rect x="340" width="150" height="34" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="415" y="22" font-size="11" text-anchor="middle" fill="#365314">P3 76×76</text>
+    <path d="M152,17 L166,17 M304,17 L318,17" stroke="#1e40af" stroke-width="2" marker-end="url(#a)"/>
+    <path d="M412,40 H348 M280,40 H216 M148,40 H84" stroke="#7c3aed" stroke-width="2" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
+    <text x="440" y="34" font-size="11" fill="#7c3aed">← 再自底向上：低层精确定位</text>
+    <text x="440" y="52" font-size="11" fill="#7c3aed">回传给高层（PANet 增强路径）</text>
+    <text x="440" y="70" font-size="11" fill="#475569">3×[yolo] 头：每格 3 锚框，</text>
+    <text x="440" y="88" font-size="11" fill="#475569">输出 (5+80)×3 通道 → per-class NMS</text>
+  </g>
+  <text x="30" y="530" font-size="12" fill="#475569">goyolo/v4：解析 AlexeyAB yolov4.cfg 逐层装配，直接加载官方 yolov4.weights；golden parity + 与 darknet 二进制逐框配对</text>
+</svg>
