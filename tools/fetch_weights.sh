@@ -27,6 +27,7 @@ declare -A FILES=(
   [v6]="v6/yolov6n.safetensors testdata/yolov6n.safetensors"
   [v7]="v7/yolov7.safetensors testdata/yolov7.safetensors"
   [v8]="v8/yolov8n.safetensors testdata/yolov8n.safetensors"
+  [v8train]="train/yolov8n_train_gate.safetensors|train/yolov8n_train_step0.safetensors|train/yolov8n_train_grads.safetensors|train/yolov8n_head_grads.safetensors"
   [v9]="v9/yolov9t.safetensors testdata/yolov9t.safetensors"
   [v10]="v10/yolov10n.safetensors testdata/yolov10n.safetensors"
   [v11]="v11/yolo11n.safetensors testdata/yolo11n.safetensors"
@@ -37,25 +38,26 @@ declare -A FILES=(
 
 wanted=("$@")
 if [ ${#wanted[@]} -eq 0 ]; then
-  wanted=(v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v26)
+  wanted=(v1 v2 v3 v4 v5 v6 v7 v8train v8 v9 v10 v11 v12 v13 v26)
 fi
 
 for v in "${wanted[@]}"; do
   pair=${FILES[$v]:-}
   if [ -z "$pair" ]; then
-    echo "unknown version: $v (expected v1..v13, v26)" >&2
+    echo "unknown version: $v (expected v1..v13, v26, v8train)" >&2
     exit 1
   fi
-  remote=${pair%% *}
-  local=${pair##* }
-  out="$DIR/$(basename "$local")"
-  if [ -s "$out" ]; then
-    echo "== $v: 已存在，跳过（重新下载请删除 $out）"
-    continue
-  fi
-  echo "== $v: $remote -> $out"
-  # -C - 断点续传；-f 让 HTTP 错误返回非零
-  curl -fL -C - --retry 3 -o "$out" "$ENDPOINT/$REPO/resolve/main/$remote"
+  IFS='|' read -ra remotes <<< "$pair"
+  for remote in "${remotes[@]}"; do
+    out="$DIR/$(basename "$remote")"
+    if [ -s "$out" ]; then
+      echo "== $v: 已存在，跳过（重新下载请删除 $out）"
+      continue
+    fi
+    echo "== $v: $remote -> $out"
+    # -C - 断点续传；-f 让 HTTP 错误返回非零
+    curl -fL -C - --retry 3 -o "$out" "$ENDPOINT/$REPO/resolve/main/$remote"
+  done
 done
 
 echo "done. weights in $DIR"

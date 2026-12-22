@@ -164,7 +164,8 @@ go test ./...
   （atol 1e-2 / rtol 2e-2）、step-0 全部梯度与更新后权重（atol 1e-3 / rtol 1e-2）、
   3 步后全部权重（max |Δ| ≤ 5e-2，内核累计噪声 ~2e-2 量级）；头输出梯度单独
   钉死到 ≤1e-4。参考由 `tools/export_v8_train_gate.py` 导出（需 ultralytics
-  >= 8.4 venv）。默认与 `GOEXPERIMENT=simd` 构建均绿。
+  >= 8.4 venv），门禁 fixture 走 `tools/fetch_weights.sh v8train`。默认与
+  `GOEXPERIMENT=simd` 构建均绿。
 
 ### mAP parity（300 张 COCO val 子集，conf=0.001/iou=0.7/max_det=300）
 
