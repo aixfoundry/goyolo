@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>goyolo — YOLO v1–v12 纯 Go 推理</title>
-<meta name="description" content="goyolo 在纯 Go 张量库 gotorch 上聚合 YOLO v1–v12 全部 12 个版本：零第三方依赖、无 CGO，每个版本带真权重 golden parity 门禁与检测配对测试；权重托管在 Hugging Face。">
+<title>goyolo — YOLO v1–v26 纯 Go 推理</title>
+<meta name="description" content="goyolo 在纯 Go 张量库 gotorch 上聚合 YOLO v1–v12 与 v26 共 13 个版本：零第三方依赖、无 CGO，每个版本带真权重 golden parity 门禁与检测配对测试；权重托管在 Hugging Face。">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf7f2">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#120e0a">
 <link rel="stylesheet" href="style.css">
@@ -15,7 +15,7 @@
 <header class="site-header">
   <div class="wrap header-row">
     <a class="brand" href="#main" aria-label="goyolo home">goyolo</a>
-    <p class="tagline" style="margin:0;color:var(--muted);font-size:14px">YOLO v1–v12 · 纯 Go 推理</p>
+    <p class="tagline" style="margin:0;color:var(--muted);font-size:14px">YOLO v1–v26 · 纯 Go 推理</p>
     <nav class="site-nav" aria-label="Site">
       <a href="https://github.com/aixfoundry/goyolo">GitHub</a>
       <a href="https://huggingface.co/aixfoundry/goyolo">Hugging Face 权重</a>
@@ -32,16 +32,16 @@
     <div class="wrap hero-grid">
       <div>
         <h1>
-          <span class="rise r1">十二代 YOLO。</span>
+          <span class="rise r1">十三代 YOLO。</span>
           <span class="rise r2">一个 Go 二进制。</span>
           <span class="rise r3 accent">逐位对照 PyTorch。</span>
         </h1>
-        <p class="lede rise r4">v1 到 v12 全部 12 个版本，跑在零第三方依赖的纯 Go 张量库 gotorch 上——
+        <p class="lede rise r4">v1 到 v26 全部 13 个版本，跑在零第三方依赖的纯 Go 张量库 gotorch 上——
         无 CGO、无 libtorch、无 Python 环境。每个版本都通过真权重 golden parity 门禁
         与参考实现的检测逐框配对；权重一键从 Hugging Face 拉取。</p>
         <div class="install rise r5" role="group" aria-label="Install">
           <span class="prompt" aria-hidden="true">$</span>
-          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.1.0</code>
+          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.2.0</code>
         </div>
         <p class="micro rise r5">需要 Go 1.27+；权重用 tools/fetch_weights.sh 下载（支持 HF_ENDPOINT 镜像）。</p>
         <div class="cta rise r6">
@@ -66,7 +66,7 @@ inference: 1.2s  detections: 5
   <section class="section" id="versions">
     <div class="wrap">
       <p class="kicker">Versions</p>
-      <h2>十二代，一代不少</h2>
+      <h2>十三代，一代不少</h2>
       <p class="blurb">每个版本都是独立的 Go 包：配置表 + 块组装，共享根包的块库与解码器。点卡片看该版本的算法动图。</p>
       <div class="grid">
         <div class="card"><span class="vtag">v1</span><h3>YOLOv1（2016）</h3><p>检测即回归：7×7 网格逐格回归框与类别，全连接全局上下文。<a href="algo/v1.svg">动图 →</a></p></div>
@@ -81,6 +81,7 @@ inference: 1.2s  detections: 5
         <div class="card"><span class="vtag">v10</span><h3>YOLOv10（2024）</h3><p>NMS-free：双重标签分配（o2m 监督 + o2o 推理）；SCDown/CIB/PSA。<a href="algo/v10.svg">动图 →</a></p></div>
         <div class="card"><span class="vtag">v11</span><h3>YOLO11（2024）</h3><p>C3k2 细分块 + C2PSA 位置敏感空间注意力 + 精炼头。<a href="algo/v11.svg">动图 →</a></p></div>
         <div class="card"><span class="vtag">v12</span><h3>YOLO12（2025）</h3><p>区域注意力 A2C2f——以注意力为中心的网络，O(L²/l·r)。<a href="algo/v12.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v26</span><h3>YOLO26（2026）</h3><p>无 DFL 直接回归 + 可选 NMS-free 端到端；覆盖 7 类任务，部署最简。<a href="algo/v26.svg">动图 →</a></p></div>
       </div>
     </div>
   </section>
@@ -91,7 +92,7 @@ inference: 1.2s  detections: 5
       <p class="kicker">Quick start</p>
       <h2>三步跑起来</h2>
       <pre class="term"><span class="c"># 1) 安装 CLI</span>
-go install github.com/aixfoundry/goyolo/cmd/yolo@v0.1.0
+go install github.com/aixfoundry/goyolo/cmd/yolo@v0.2.0
 
 <span class="c"># 2) 下载权重（国内可 export HF_ENDPOINT=https://hf-mirror.com 免代理）</span>
 goyolo/tools/fetch_weights.sh v7          <span class="c"># 或全部：fetch_weights.sh</span>
@@ -99,7 +100,7 @@ goyolo/tools/fetch_weights.sh v7          <span class="c"># 或全部：fetch_we
 <span class="c"># 3) 推理</span>
 yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
       <div class="note">所有版本共用同一 CLI 形状：<code>-model vN -weights … -image …</code>。
-      v1/v2/v4 直接消费 darknet <code>.weights</code>；v3–v12 消费导出的 <code>.safetensors</code>。
+      v1/v2/v4 直接消费 darknet <code>.weights</code>；v3–v26 消费导出的 <code>.safetensors</code>。
       权重托管在 <a href="https://huggingface.co/aixfoundry/goyolo">huggingface.co/aixfoundry/goyolo</a>，
       许可遵循各自上游（GPL-3.0 / AGPL-3.0）。</div>
     </div>
@@ -110,7 +111,7 @@ yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
     <div class="wrap">
       <p class="kicker">Walkthroughs</p>
       <h2>算法动图</h2>
-      <p class="blurb">十二张自包含的 SMIL 动画（纯 SVG，无脚本），走一遍每个版本的数据流与核心机制——
+      <p class="blurb">十三张自包含的 SMIL 动画（纯 SVG，无脚本），走一遍每个版本的数据流与核心机制——
       网格回归、reorg 交错、DFL 期望、RepVGG 权重合并、双重标签分配、区域注意力轮询……</p>
       <div class="grid">
         <div class="card"><h3><a href="algo/v1.svg">v1.svg</a></h3><p>网格回归 · 全连接上下文</p></div>
@@ -125,6 +126,7 @@ yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
         <div class="card"><h3><a href="algo/v10.svg">v10.svg</a></h3><p>双重标签分配 · NMS-free</p></div>
         <div class="card"><h3><a href="algo/v11.svg">v11.svg</a></h3><p>C3k2 · C2PSA 注意力</p></div>
         <div class="card"><h3><a href="algo/v12.svg">v12.svg</a></h3><p>区域注意力 · A2C2f</p></div>
+        <div class="card"><h3><a href="algo/v26.svg">v26.svg</a></h3><p>无 DFL 直接回归 · NMS-free</p></div>
       </div>
     </div>
   </section>
@@ -143,7 +145,7 @@ yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
           <tr><td>YOLOv3u @640</td><td>4.5s</td><td class="good">1.8s</td><td>~65G</td></tr>
           <tr><td>YOLOv4 @608</td><td>4.2s</td><td class="good">2.5s</td><td>~60G</td></tr>
           <tr><td>YOLOv1 @448</td><td>0.89s</td><td class="good">0.32s</td><td>~13G</td></tr>
-          <tr><td>v8/v9/v10/v11/v12-n @640</td><td>0.4–0.7s</td><td>—</td><td>轻量</td></tr>
+          <tr><td>v8/v9/v10/v11/v12/v26-n @640</td><td>0.4–0.7s</td><td>—</td><td>轻量</td></tr>
         </tbody>
       </table>
     </div>

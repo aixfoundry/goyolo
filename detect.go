@@ -170,12 +170,18 @@ type Detect[T gotorch.DType] struct {
 // plain Convs); the box branch (cv2) is identical either way, matching the
 // official checkpoints.
 func NewDetect[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Detect[T], error) {
-	return newDetect[T](ch, nc, strides, dw, false)
+	return newDetect[T](ch, nc, strides, dw, false, 16)
 }
 
-func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool) (*Detect[T], error) {
+// NewDetectReg builds the head with an explicit reg_max: v26 checkpoints
+// carry reg_max=1 — the box branch regresses 4 distances directly and the
+// DFL integral disappears (the checkpoint stores no dfl parameters).
+func NewDetectReg[T gotorch.DType](ch []int, nc int, strides []int, dw bool, regMax int) (*Detect[T], error) {
+	return newDetect[T](ch, nc, strides, dw, false, regMax)
+}
+
+func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool, regMax int) (*Detect[T], error) {
 	d := &Detect[T]{nc: nc, strides: strides}
-	regMax := 16
 	c2 := max(16, ch[0]/4, regMax*4)
 	c3 := max(ch[0], min(nc, 100))
 
@@ -250,16 +256,18 @@ func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool) (
 	if d.cv3, err = build(nc, c3, dw); err != nil {
 		return nil, err
 	}
-	if d.dfl, err = NewDFL[T](regMax); err != nil {
-		return nil, err
+	if regMax > 1 {
+		if d.dfl, err = NewDFL[T](regMax); err != nil {
+			return nil, err
+		}
+		if err := d.RegisterModule("dfl", &d.dfl.Module); err != nil {
+			return nil, err
+		}
 	}
 	if err := d.RegisterModule(branchNames[0], &d.cv2.Module); err != nil {
 		return nil, err
 	}
 	if err := d.RegisterModule(branchNames[1], &d.cv3.Module); err != nil {
-		return nil, err
-	}
-	if err := d.RegisterModule("dfl", &d.dfl.Module); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -300,9 +308,11 @@ func (d *Detect[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], er
 	if err != nil {
 		return nil, err
 	}
-	dist, err := d.dfl.Forward(box)
-	if err != nil {
-		return nil, err
+	dist := box
+	if d.dfl != nil {
+		if dist, err = d.dfl.Forward(box); err != nil {
+			return nil, err
+		}
 	}
 	a := dist.Shape()[2]
 	key := fmt.Sprint(a, xs[0].Shape()[2], xs[0].Shape()[3])

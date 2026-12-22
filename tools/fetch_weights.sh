@@ -31,17 +31,18 @@ declare -A FILES=(
   [v10]="v10/yolov10n.safetensors testdata/yolov10n.safetensors"
   [v11]="v11/yolo11n.safetensors testdata/yolo11n.safetensors"
   [v12]="v12/yolov12n.safetensors testdata/yolov12n.safetensors"
+  [v26]="v26/yolo26n.safetensors testdata/yolo26n.safetensors"
 )
 
 wanted=("$@")
 if [ ${#wanted[@]} -eq 0 ]; then
-  wanted=(v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12)
+  wanted=(v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v26)
 fi
 
 for v in "${wanted[@]}"; do
   pair=${FILES[$v]:-}
   if [ -z "$pair" ]; then
-    echo "unknown version: $v (expected v1..v12)" >&2
+    echo "unknown version: $v (expected v1..v26)" >&2
     exit 1
   fi
   remote=${pair%% *}

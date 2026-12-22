@@ -17,6 +17,7 @@
 | YOLOv10 | [v10.svg](v10.svg) | NMS-free：训练期 o2m 头（TAL 丰富监督）+ o2o 头（一目标一框）与一致匹配损失，推理只留 o2o；SCDown 解耦下采样 + CIB + PSA |
 | YOLO11 | [v11.svg](v11.svg) | C3k2（split 后接 Bottleneck 或 C3k 小核瓶颈）；C2PSA 位置敏感注意力（通道对半，10×10 区域 MHSA，只放最深层）；DWConv 精简头 |
 | YOLO12 | [v12.svg](v12.svg) | 区域注意力 A2C2f：特征图切 l 个区域内做注意力（O(L²/l·r)），AMaxPool 降内存；以注意力为中心的网络，浅层与小模型保留卷积 |
+| YOLO26 | [v26.svg](v26.svg) | v11 拓扑三处升级：SPPF 去激活 + 残差直连；P5 的 C3k2 内嵌 Bottleneck+PSABlock；去掉 DFL——头直接回归 4 距离（reg_max=1），o2o 头支持端到端 NMS-free |
 
 配套实现说明见仓库根 [README.md](../README.md)。所有动图为纯 SVG/SMIL，无脚本依赖。
 

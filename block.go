@@ -74,16 +74,23 @@ type C3k2[T gotorch.DType] struct {
 
 // NewC2f builds the v8 C2f (plain full-width bottlenecks e=1.0).
 func NewC2f[T gotorch.DType](c1, c2, n int, shortcut bool) (*C3k2[T], error) {
-	return newC3k2[T](c1, c2, n, false, 0.5, 1.0, shortcut)
+	return newC3k2[T](c1, c2, n, false, 0.5, 1.0, shortcut, false)
 }
 
 // NewC3k2 builds the v11 block; the plain-bottleneck path uses the
 // Bottleneck default e=0.5 (n-size checkpoints), c3k rows embed C3k items.
 func NewC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e float64, shortcut bool) (*C3k2[T], error) {
-	return newC3k2[T](c1, c2, n, c3k, e, 0.5, shortcut)
+	return newC3k2[T](c1, c2, n, c3k, e, 0.5, shortcut, false)
 }
 
-func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut bool) (*C3k2[T], error) {
+// NewC3k2Attn builds the v26 P5 block: inner items are a Bottleneck (full
+// width e=1.0) chained with a PSABlock (attn_ratio 0.5) inside one
+// Sequential, matching the checkpoint's m.N.0 / m.N.1 parameter names.
+func NewC3k2Attn[T gotorch.DType](c1, c2, n int, c3k bool, e float64, shortcut bool) (*C3k2[T], error) {
+	return newC3k2[T](c1, c2, n, c3k, e, 0.5, shortcut, true)
+}
+
+func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut, attn bool) (*C3k2[T], error) {
 	hidden := int(float64(c2) * e)
 	cv1, err := NewConv[T](c1, 2*hidden, 1, 1, 0, true)
 	if err != nil {
@@ -97,9 +104,25 @@ func newC3k2[T gotorch.DType](c1, c2, n int, c3k bool, e, be float64, shortcut b
 	stages := make([]nn.Forwarder[T], n)
 	for i := range n {
 		var item nn.Forwarder[T]
-		if c3k {
+		switch {
+		case attn:
+			// ultralytics Bottleneck defaults to e=0.5 here (hidden = c/2).
+			bn, err := NewBottleneckE[T](hidden, hidden, 3, 3, 0.5, shortcut)
+			if err != nil {
+				return nil, err
+			}
+			blk, err := NewPSABlock[T](hidden, 0.5, max(hidden/64, 1))
+			if err != nil {
+				return nil, err
+			}
+			seq, err := nn.NewSequential(bn, blk)
+			if err != nil {
+				return nil, err
+			}
+			item = seq
+		case c3k:
 			item, err = NewC3k[T](hidden, hidden, 2, shortcut)
-		} else {
+		default:
 			item, err = NewBottleneckE[T](hidden, hidden, 3, 3, be, shortcut)
 		}
 		if err != nil {
@@ -315,22 +338,35 @@ type SPPF[T gotorch.DType] struct {
 	nn.Module[T]
 	cv1, cv2 *Conv[T]
 	k        int
+	pools    int
+	add      bool
 }
 
 // NewSPPF builds the block; k is the pooling kernel (5 in v8). cv1 keeps the
 // checkpoint-era activation (official .pt files predate the act=False change
 // in newer ultralytics sources — the pickle carries the original module).
 func NewSPPF[T gotorch.DType](c1, c2, k int) (*SPPF[T], error) {
+	s, err := NewSPPFExt[T](c1, c2, k, 3, true, false)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// NewSPPFExt builds the pool-count/activation/shortcut-parameterized SPPF
+// used by v26: cv1 carries no activation, and the block short-circuits
+// x when input and output widths match.
+func NewSPPFExt[T gotorch.DType](c1, c2, k, pools int, cv1Act, shortcut bool) (*SPPF[T], error) {
 	hidden := c1 / 2
-	cv1, err := NewConv[T](c1, hidden, 1, 1, 0, true)
+	cv1, err := NewConv[T](c1, hidden, 1, 1, 0, cv1Act)
 	if err != nil {
 		return nil, err
 	}
-	cv2, err := NewConv[T](4*hidden, c2, 1, 1, 0, true)
+	cv2, err := NewConv[T]((pools+1)*hidden, c2, 1, 1, 0, true)
 	if err != nil {
 		return nil, err
 	}
-	s := &SPPF[T]{cv1: cv1, cv2: cv2, k: k}
+	s := &SPPF[T]{cv1: cv1, cv2: cv2, k: k, pools: pools, add: shortcut && c1 == c2}
 	if err := s.RegisterModule("cv1", &cv1.Module); err != nil {
 		return nil, err
 	}
@@ -343,7 +379,7 @@ func NewSPPF[T gotorch.DType](c1, c2, k int) (*SPPF[T], error) {
 // Mod exposes the embedded module base for registration.
 func (s *SPPF[T]) Mod() *nn.Module[T] { return &s.Module }
 
-// Forward pools three times and concatenates y0..y3.
+// Forward pools pools times and concatenates y0..yPools.
 func (s *SPPF[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	y0, err := nn.Call(s.cv1, x)
 	if err != nil {
@@ -351,7 +387,7 @@ func (s *SPPF[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	}
 	ys := []*gotorch.Tensor[T]{y0}
 	prev := y0
-	for range 3 {
+	for range s.pools {
 		p, err := prev.MaxPool2d([]int{s.k, s.k}, []int{1, 1}, s.k/2, 1)
 		if err != nil {
 			return nil, err
@@ -363,5 +399,12 @@ func (s *SPPF[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return nn.Call(s.cv2, cat)
+	y, err := nn.Call(s.cv2, cat)
+	if err != nil {
+		return nil, err
+	}
+	if !s.add {
+		return y, nil
+	}
+	return x.Add(y)
 }
