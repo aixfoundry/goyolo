@@ -1,2 +1,4 @@
+github.com/aixfoundry/gotorch v0.4.0 h1:w+qrovk+WurymrZzimyjfiyJ+wCqmAYwYzj4Z4bX6fA=
+github.com/aixfoundry/gotorch v0.4.0/go.mod h1:bTXBkOw/U9sty5fXVxuQrJftk+hxokabXB4ehQT+OVo=
 golang.org/x/image v0.18.0 h1:jGzIakQa/ZXI1I0Fxvaa9W7yP25TqT6cHIHn+6CqvSQ=
 golang.org/x/image v0.18.0/go.mod h1:4yyo5vMFQjVjUcVk4jEQcU9MGy/rulF5WvUILseCM2E=
