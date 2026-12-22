@@ -45,6 +45,9 @@ type goldenJSON struct {
 		BoxLoss float64 `json:"box_loss"`
 		ClsLoss float64 `json:"cls_loss"`
 		DflLoss float64 `json:"dfl_loss"`
+		Dbg     struct {
+			OM [3]float64 `json:"om"`
+		} `json:"dbg"`
 	}
 	Batch struct {
 		BatchIdx []float32   `json:"batch_idx"`
@@ -205,7 +208,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 	src := map[string]*gotorch.Tensor[float32]{
 		"head_box_grad": bd.Grad(), "head_cls_grad": cd.Grad(),
 	}
-	compareGoldenT(t, liveParams(m), gateTensors(t, p, p.Tag+"_head_grads.safetensors"),
+	compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_head_grads.safetensors"),
 		"head_grads", 1e-4, 1e-2, src)
 
 	// phase 2: 3 training steps
@@ -251,7 +254,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 			// per-tensor L2 norms: conv-backward kernel accumulation noise
 			// (attention matmuls) runs 1-3% on individual elements while the
 			// norms sit ~0.3-1% off; a wrong backward blows the norm 50%+
-			compareGoldenT(t, liveParams(m), gateTensors(t, p, p.Tag+"_train_grads.safetensors"),
+			compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_train_grads.safetensors"),
 				"grads", -1, p.GradRTol, nil)
 		}
 		if g, err := os.Stat(p.dir(fmt.Sprintf("%s_train_grads%d.safetensors", p.Tag, step))); err == nil && g != nil && step > 0 && os.Getenv("GATE_VERBOSE") != "" {
@@ -272,7 +275,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 			verboseGolden(t, liveParams(m), gateTensors(t, p, p.Tag+"_train_step0.safetensors"), "step0")
 		}
 		if step == 0 {
-			compareGoldenT(t, liveParams(m), gateTensors(t, p, p.Tag+"_train_step0.safetensors"),
+			compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_train_step0.safetensors"),
 				"step0", p.StateATol, p.GradRTol, nil)
 		}
 	}
@@ -291,12 +294,14 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 	// final gate: parameters only — BN running buffers accumulate the
 	// chaotic trajectory drift (batch statistics of a shifted forward);
 	// their update math is validated at the step-0 state gate
-	compareGoldenT(t, liveParams(m), gate, "final", 0, p.MaxDiff, nil)
+	compareGoldenT(t, namedTensors(m), gate, "final", 0, p.MaxDiff, nil)
 }
 
-// liveParams collects the model parameters and float32 buffers by
-// ultralytics name.
-func liveParams(m GateModel) map[string]*gotorch.Tensor[float32] {
+// namedTensors collects parameters and float32 buffers by ultralytics name.
+func namedTensors(m interface {
+	Parameters() iter.Seq2[string, *gotorch.Tensor[float32]]
+	Buffers() iter.Seq2[string, *gotorch.Tensor[float32]]
+}) map[string]*gotorch.Tensor[float32] {
 	live := map[string]*gotorch.Tensor[float32]{}
 	for name, par := range m.Parameters() {
 		live[name] = par
@@ -305,6 +310,12 @@ func liveParams(m GateModel) map[string]*gotorch.Tensor[float32] {
 		live[name] = buf
 	}
 	return live
+}
+
+// liveParams collects the model parameters and float32 buffers by
+// ultralytics name.
+func liveParams(m GateModel) map[string]*gotorch.Tensor[float32] {
+	return namedTensors(m)
 }
 
 // compareGoldenT replays a safetensors dump (weights, grads or head grads)
@@ -382,4 +393,162 @@ func compareGoldenT(t *testing.T, live map[string]*gotorch.Tensor[float32],
 			}
 		}
 	}
+}
+
+// GateE2EModel is the model surface of an end-to-end head version (YOLO26):
+// ForwardTrainE2E returns the one2many head outputs plus the one2one branch
+// evaluated on detached features.
+type GateE2EModel interface {
+	Parameters() iter.Seq2[string, *gotorch.Tensor[float32]]
+	Buffers() iter.Seq2[string, *gotorch.Tensor[float32]]
+	Train(mode bool)
+	ForwardTrainE2E(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32],
+		*gotorch.Tensor[float32], *gotorch.Tensor[float32], [][2]int, error)
+}
+
+// RunGateE2E is RunGate for end-to-end heads: the loss sums the one2many
+// (topk 10) and one2one (topk 7, topk2 1) v8 losses — the latter computed on
+// detached features, so its gradients stop at the one2one branch. All gates
+// match RunGate; the golden json loss items are the summed components.
+func RunGateE2E(t *testing.T, load func() (GateE2EModel, error), p GatePaths) {
+	t.Helper()
+	golden := gateGolden(t, p)
+	gate := gateTensors(t, p, p.Tag+"_train_gate.safetensors")
+	xi, ok := gate["gate_input"]
+	if !ok {
+		t.Fatal("gate_input missing")
+	}
+	x := xi.(*gotorch.Tensor[float32]).Contiguous()
+	targets := gateTargets(golden)
+	lossOM := NewDetectionLoss(p.NC, p.RegMax, p.Strides)
+	lossOO := NewDetectionLoss(p.NC, p.RegMax, p.Strides)
+	lossOO.SetTopk(7, 1)
+
+	if p.GradATol == 0 {
+		p.GradATol, p.GradRTol, p.StateATol, p.MaxDiff = 2e-3, 2e-2, 1e-3, 3e-3
+	}
+	if p.StepLr == 0 {
+		p.StepLr = 1e-4
+	}
+
+	// phase 1: loss-only backward on the initial weights (one2many branch)
+	m := loadGateE2E(t, load)
+	if err := EnableGrad(m); err != nil {
+		t.Fatal(err)
+	}
+	m.Train(true)
+	box, cls, _, _, shapes, err := m.ForwardTrainE2E(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd, cd := box.Detach(), cls.Detach()
+	if err := bd.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := cd.SetRequiresGrad(true); err != nil {
+		t.Fatal(err)
+	}
+	_, seed, err := lossOM.Loss(bd, cd, shapes, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Backward(nil); err != nil {
+		t.Fatal(err)
+	}
+	src := map[string]*gotorch.Tensor[float32]{
+		"head_box_grad": bd.Grad(), "head_cls_grad": cd.Grad(),
+	}
+	compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_head_grads.safetensors"),
+		"head_grads", 1e-4, 1e-2, src)
+
+	// phase 2: 3 training steps
+	m = loadGateE2E(t, load)
+	if err := EnableGrad(m); err != nil {
+		t.Fatal(err)
+	}
+	m.Train(true)
+	var params []*gotorch.Tensor[float32]
+	for _, par := range m.Parameters() {
+		params = append(params, par)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	for step := range golden.Steps {
+		box, cls, box2, cls2, shapes, err := m.ForwardTrainE2E(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		itemsOM, totalOM, err := lossOM.Loss(box, cls, shapes, targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		itemsOO, totalOO, err := lossOO.Loss(box2, cls2, shapes, targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// torch E2ELoss: total = 0.8·one2many + 0.2·one2one (its returned
+		// detach items are the one2one branch's — the golden json stores those)
+		wOM, err := totalOM.MulS(0.8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wOO, err := totalOO.MulS(0.2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total, err := wOM.Add(wOO)
+		if err != nil {
+			t.Fatal(err)
+		}
+		om := golden.Steps[step].Dbg.OM
+		oo := [3]float64{golden.Steps[step].BoxLoss, golden.Steps[step].ClsLoss, golden.Steps[step].DflLoss}
+		const atol, rtol = 1e-2, 2e-2
+		for i, got := range itemsOM {
+			if step <= 1 && math.Abs(got-om[i]) > atol+rtol*math.Abs(om[i]) {
+				t.Errorf("step %d om loss[%d] = %f, want %f", step, i, got, om[i])
+			}
+		}
+		for i, got := range itemsOO {
+			if step <= 1 && math.Abs(got-oo[i]) > atol+rtol*math.Abs(oo[i]) {
+				t.Errorf("step %d oo loss[%d] = %f, want %f", step, i, got, oo[i])
+			}
+		}
+		if step > 1 {
+			t.Logf("step %d losses advisory: om %v oo %v", step, itemsOM, itemsOO)
+		}
+		if err := total.Backward(nil); err != nil {
+			t.Fatal(err)
+		}
+		if step == 0 {
+			compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_train_grads.safetensors"),
+				"grads", -1, p.GradRTol, nil)
+		}
+		opt.Step(nil)
+		if step == 0 {
+			for i := range opt.Groups() {
+				opt.Groups()[i].LR = p.StepLr
+			}
+		}
+		opt.ZeroGrad()
+		if step == 0 {
+			compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_train_step0.safetensors"),
+				"step0", p.StateATol, p.GradRTol, nil)
+		}
+	}
+	compareGoldenT(t, namedTensors(m), gate, "final", 0, p.MaxDiff, nil)
+}
+
+func loadGateE2E(t *testing.T, load func() (GateE2EModel, error)) GateE2EModel {
+	t.Helper()
+	m, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// sumItems adds the detached loss items of both branches; total is the
+// tracked scalar (each branch's total already sums its components × batch).
+func sumItems(total *gotorch.Tensor[float32], om, oo [3]float64) ([3]float64, *gotorch.Tensor[float32], error) {
+	items := [3]float64{om[0] + oo[0], om[1] + oo[1], om[2] + oo[2]}
+	return items, total, nil
 }

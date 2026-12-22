@@ -19,6 +19,7 @@ type DetectionLoss struct {
 	clsGain    float64
 	dflGain    float64
 	topk       int
+	topk2      int // 0 → disabled; the one2one assigner keeps topk2 best anchors
 }
 
 // NewDetectionLoss builds the loss for a model head: class count, reg_max
@@ -130,25 +131,31 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 		return fail(firstErr(distri.err, scores.err))
 	}
 
-	// decode: softmax(proj) expectation → grid-unit xyxy (tracked)
-	soft := distri.bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
-		return t.Reshape(bs, A, 4, regMax)
-	}).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
-		return t.Softmax(3)
-	})
-	proj, err := gotorch.Arange[float32](0, float32(regMax), 1)
-	if err != nil {
-		return fail(err)
+	// decode → grid-unit xyxy (tracked); reg_max 1 (YOLO26) regresses the
+	// ltrb distances directly, no DFL distribution
+	dist := tx{}
+	if regMax == 1 {
+		dist = distri
+	} else {
+		soft := distri.bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+			return t.Reshape(bs, A, 4, regMax)
+		}).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+			return t.Softmax(3)
+		})
+		proj, err := gotorch.Arange[float32](0, float32(regMax), 1)
+		if err != nil {
+			return fail(err)
+		}
+		projCol, err := proj.Reshape(regMax, 1)
+		if err != nil {
+			return fail(err)
+		}
+		dist = soft.bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+			return t.MatMul(projCol)
+		}).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+			return t.Reshape(bs, A, 4)
+		})
 	}
-	projCol, err := proj.Reshape(regMax, 1)
-	if err != nil {
-		return fail(err)
-	}
-	dist := soft.bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
-		return t.MatMul(projCol)
-	}).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
-		return t.Reshape(bs, A, 4)
-	})
 	if !dist.ok() {
 		return fail(dist.err)
 	}
@@ -188,7 +195,7 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 			dst[0], dst[1], dst[2], dst[3] = src[0]*s, src[1]*s, src[2]*s, src[3]*s
 		}
 	}
-	asn := runAssign(batches, sig.t.Data(), pdPix, pix, strides, A, l.nc, l.topk)
+	asn := runAssign(batches, sig.t.Data(), pdPix, pix, strides, A, l.nc, l.topk, l.topk2)
 	P := len(asn.fgIdx)
 	s := float32(0)
 	for _, v := range asn.tgtScores {
@@ -278,6 +285,46 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 		}
 		boxLoss = liou
 
+		if regMax == 1 {
+			// BboxLoss L1 variant (reg_max=1): |pred−target|·stride/imgsz,
+			// mean over the 4 distances, weighted sum — lands in the dfl slot
+			ltrb := ltrbTargets(grid, asn.tgtBoxGrid, asn.fgIdx, A)
+			tbL, err := gotorch.TensorFrom(ltrb, []int{P, 4})
+			if err != nil {
+				return fail(err)
+			}
+			diff := pdFg.sub(txx(tbL))
+			if !diff.ok() {
+				return fail(diff.err)
+			}
+			scale := make([]float32, P)
+			for i := range P {
+				scale[i] = strides[int(asn.fgIdx[i])%A] / 640
+			}
+			scaleT, err := gotorch.TensorFrom(scale, []int{P, 1})
+			if err != nil {
+				return fail(err)
+			}
+			l1 := diff.mul(txx(scaleT)).bind((*gotorch.Tensor[float32]).Abs).
+				bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+					return t.Mean(-1)
+				}).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
+				return t.Reshape(P, 1)
+			}).mul(txx(wT)).sum().divs(tsSum).muls(float32(l.dflGain))
+			if !l1.ok() {
+				return fail(l1.err)
+			}
+			boxLoss = liou
+			dflLoss = l1
+			// fall through to the total below — skip the DFL block
+			total := boxLoss.add(clsLoss).add(dflLoss).muls(float32(bs))
+			if !total.ok() {
+				return fail(total.err)
+			}
+			items := [3]float64{scalarOf(boxLoss), scalarOf(clsLoss), scalarOf(dflLoss)}
+			return items, total.t, nil
+		}
+
 		// DFL (DFLoss.__call__): ltrb clamp [0, regMax−1−0.01], two-bin
 		// gather on log-softmax, weighted mean
 		sup := dflTargets(grid, asn.tgtBoxGrid, asn.fgIdx, A, regMax)
@@ -338,6 +385,12 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 	return items, total.t, nil
 }
 
+// SetTopk overrides the assigner candidate counts — the end-to-end one2one
+// branch trains with topk=7, topk2=1 (torch E2ELoss).
+func (l *DetectionLoss) SetTopk(topk, topk2 int) {
+	l.topk, l.topk2 = topk, topk2
+}
+
 func firstErr(errs ...error) error {
 	for _, e := range errs {
 		if e != nil {
@@ -361,6 +414,20 @@ func fgRows(rows []float32, fg []int32) []float32 {
 	for _, f := range fg {
 		p := int(f) * 4
 		out = append(out, rows[p:p+4]...)
+	}
+	return out
+}
+
+// ltrbTargets computes the raw grid-unit ltrb distances (no clamp — the
+// reg_max=1 L1 variant regresses negative distances for anchors outside).
+func ltrbTargets(gridAnc, boxGrid []float32, fgIdx []int32, aCount int) []float32 {
+	out := make([]float32, 0, len(fgIdx)*4)
+	for _, f := range fgIdx {
+		p := int(f)
+		a := p % aCount
+		ax, ay := gridAnc[a*2], gridAnc[a*2+1]
+		x1, y1, x2, y2 := boxGrid[p*4], boxGrid[p*4+1], boxGrid[p*4+2], boxGrid[p*4+3]
+		out = append(out, ax-x1, ay-y1, x2-ax, y2-ay)
 	}
 	return out
 }

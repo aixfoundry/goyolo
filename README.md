@@ -158,7 +158,7 @@ go test ./...
   与参考实现（ultralytics 预测框：分数 ≤0.02、框 ≤5px；v1/v2/v4 与 darknet 二进制
   按类别 + 中心距配对）必须逐框对上，无漏检、无多检。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
-- **训练 parity**（v8n / v11n / v12n，`train.RunGate` 共享 runner）：官方权重、
+- **训练 parity**（v8n / v11n / v12n / v26n，`train.RunGate`/`RunGateE2E` 共享 runner）：官方权重、
   2×640 合成批、v8DetectionLoss（TaskAlignedAssigner + BCE/CIoU/DFL）train 模式
   多步 SGD 与 PyTorch 对比——step-0 全部梯度（逐张量 L2 范数 rtol 2e-2 + 绝对
   下限 1e-4）、step-0 更新后全部权重/缓冲（atol 1e-3 / rtol 1e-2）、step-0/1
@@ -166,8 +166,11 @@ go test ./...
   （max |Δ| ≤ 3e-3）。step-1 起 lr 降为 1e-4：lr 0.01 下轨迹混沌（torch 对
   ±1e-4 初始扰动同样完全发散），step ≥2 的 loss/梯度只报告不设门。
   v8n 用独立等价门禁（lr 0.01 全程，权重 max |Δ| ≤ 5e-2）。
+  v26n 走 E2E 双头门禁：E2ELoss（one2many topk10 ×0.8 + one2one topk7/topk2=1
+  ×0.2，one2one 分支跑在 detach 特征上）+ reg_max=1 的 L1 box 分支，初始权重
+  用含 one2one 分支的全量检查点导出（`{tag}_train_init.safetensors`）。
   参考由 `tools/export_train_gate.py` 导出（需 ultralytics >= 8.4 venv），
-  fixture 走 `tools/fetch_weights.sh v8train/v11train/v12train`。默认与
+  fixture 走 `tools/fetch_weights.sh v8train/v11train/v12train/v26train`。默认与
   `GOEXPERIMENT=simd` 构建均绿。
 
 ### mAP parity（300 张 COCO val 子集，conf=0.001/iou=0.7/max_det=300）

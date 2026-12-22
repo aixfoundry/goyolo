@@ -21,7 +21,7 @@ import torch
 from safetensors.torch import save_file
 from ultralytics import YOLO
 from ultralytics.utils import IterableSimpleNamespace
-from ultralytics.utils.loss import v8DetectionLoss
+from ultralytics.utils.loss import E2ELoss, v8DetectionLoss
 from ultralytics.utils.tal import make_anchors, dist2bbox
 
 out = Path(__file__).resolve().parent.parent / "testdata"
@@ -38,7 +38,11 @@ for arg in sys.argv[1:]:
     for p in net.parameters():
         p.requires_grad = True  # checkpoint load freezes params
     net.args = IterableSimpleNamespace(**{**net.args, "box": 7.5, "cls": 0.5, "dfl": 1.5})
-    loss_fn = v8DetectionLoss(net, tal_topk=10)
+    e2e = hasattr(net.model[-1], "one2one_cv2")
+    loss_fn = E2ELoss(net) if e2e else v8DetectionLoss(net, tal_topk=10)
+    # initial full state (deploy exports strip the one2one training branch)
+    sd_init = {k: v.float().contiguous() for k, v in net.model.state_dict().items()}
+    save_file(sd_init, out / f"{tag}_train_init.safetensors")
 
     batch = dict(
         batch_idx=torch.tensor([0.0, 0.0, 0.0, 1.0]),
@@ -56,34 +60,43 @@ for arg in sys.argv[1:]:
             # initial perturbation), so later gates run in the low-chaos
             # regime while step 0 validates the realistic-magnitude update
             opt.param_groups[0]["lr"] = 1e-4
-        preds = net(x)  # train mode returns {boxes, scores, feats}
+        preds = net(x)  # train mode returns {boxes, scores, feats} (+ one2one for e2e)
         if step == 0:
-            # head-only backward reference: freeze everything, differentiate
-            # the raw head outputs alone (bisects model vs loss backward)
-            hb = preds["boxes"].detach().clone().requires_grad_(True)
-            hs = preds["scores"].detach().clone().requires_grad_(True)
-            loss2, _ = loss_fn({"boxes": hb, "scores": hs, "feats": preds["feats"]}, batch)
+            # head-only backward reference on the one2many branch (bisects
+            # model vs loss backward); the one2one loss runs detached anyway
+            om = preds["one2many"] if e2e else preds
+            hb = om["boxes"].detach().clone().requires_grad_(True)
+            hs = om["scores"].detach().clone().requires_grad_(True)
+            om_loss = loss_fn.one2many if e2e else loss_fn
+            loss2, _ = om_loss({"boxes": hb, "scores": hs, "feats": om["feats"]}, batch)
             loss2.sum().backward()
             save_file({"head_box_grad": hb.grad, "head_cls_grad": hs.grad},
                       out / f"{tag}_head_grads.safetensors")
         loss, detach = loss_fn(preds, batch)
-        # assignment diagnostics for Go-side parity debugging
-        feats = preds["feats"]
-        anchor_points, stride_tensor = make_anchors(feats, loss_fn.stride, 0.5)
-        pd = preds["boxes"].permute(0, 2, 1).contiguous()
-        ps = preds["scores"].permute(0, 2, 1).contiguous()
-        b_, a_, _c = pd.shape
-        dd = pd.view(b_, a_, 4, _c // 4).softmax(3).matmul(loss_fn.proj.type(pd.dtype))
-        pb = dist2bbox(dd, anchor_points, xywh=False) * stride_tensor
-        tcat = torch.cat((batch["batch_idx"].view(-1, 1), batch["cls"].view(-1, 1), batch["bboxes"]), 1)
-        tpre = loss_fn.preprocess(tcat, b_, scale_tensor=torch.tensor([640.0, 640.0, 640.0, 640.0]))
-        gl, gb = tpre.split((1, 4), 2)
-        mg = gb.sum(2, keepdim=True).gt_(0.0)
-        _, tb_, tsc, fg, _ = loss_fn.assigner(ps.detach().sigmoid(), pb.detach(),
-                                              anchor_points * stride_tensor, gl, gb, mg)
-        dbg = dict(fg=int(fg.sum()), ts_sum=float(tsc.sum().clamp(min=1)),
-                   raw_box=float(loss[0]) / 7.5 / b_, raw_cls=float(loss[1]) / 0.5 / b_,
-                   raw_dfl=float(loss[2]) / 1.5 / b_)
+        if not e2e:
+            # assignment diagnostics for Go-side parity debugging
+            feats = preds["feats"]
+            anchor_points, stride_tensor = make_anchors(feats, loss_fn.stride, 0.5)
+            pd = preds["boxes"].permute(0, 2, 1).contiguous()
+            ps = preds["scores"].permute(0, 2, 1).contiguous()
+            b_, a_, _c = pd.shape
+            dd = pd.view(b_, a_, 4, _c // 4).softmax(3).matmul(loss_fn.proj.type(pd.dtype))
+            pb = dist2bbox(dd, anchor_points, xywh=False) * stride_tensor
+            tcat = torch.cat((batch["batch_idx"].view(-1, 1), batch["cls"].view(-1, 1), batch["bboxes"]), 1)
+            tpre = loss_fn.preprocess(tcat, b_, scale_tensor=torch.tensor([640.0, 640.0, 640.0, 640.0]))
+            gl, gb = tpre.split((1, 4), 2)
+            mg = gb.sum(2, keepdim=True).gt_(0.0)
+            _, tb_, tsc, fg, _ = loss_fn.assigner(ps.detach().sigmoid(), pb.detach(),
+                                                  anchor_points * stride_tensor, gl, gb, mg)
+            dbg = dict(fg=int(fg.sum()), ts_sum=float(tsc.sum().clamp(min=1)),
+                       raw_box=float(loss[0]) / 7.5 / b_, raw_cls=float(loss[1]) / 0.5 / b_,
+                       raw_dfl=float(loss[2]) / 1.5 / b_)
+        else:
+            om_d = loss_fn.one2many(preds["one2many"], batch)[1]
+            oo_d = loss_fn.one2one(preds["one2one"], batch)[1]
+            arr = lambda d: [float(d["box_loss"]), float(d["cls_loss"]),
+                             float(d.get("dfl_loss", d.get("l1_loss")))]
+            dbg = {"om": arr(om_d), "oo": arr(oo_d)}
         total = loss.sum()
         total.backward()
         grads = {f"grad_{n}": p.grad.float().contiguous()
@@ -99,8 +112,9 @@ for arg in sys.argv[1:]:
             sd0 = {k: v.float().contiguous() for k, v in net.model.state_dict().items()}
             save_file(sd0, out / f"{tag}_train_step0.safetensors")
         d = {k: float(v) for k, v in detach.items()}
+        dfl = d.get("dfl_loss", d.get("l1_loss"))  # reg_max=1 heads name it l1_loss
         items.append({"box_loss": d["box_loss"], "cls_loss": d["cls_loss"],
-                      "dfl_loss": d["dfl_loss"], "dbg": dbg})
+                      "dfl_loss": dfl, "dbg": dbg})
         print(f"{tag} step {step}: {d} total={float(total):.4f}")
 
     sd = {"gate_input": x}

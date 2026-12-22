@@ -157,8 +157,11 @@ type Detect[T gotorch.DType] struct {
 	nn.Module[T]
 	cv2, cv3 *ModuleList[T]
 	dfl      *DFL[T]
-	nc       int
-	strides  []int
+	// one2one branch of the end-to-end heads (YOLO26): structurally identical
+	// deep copies of cv2/cv3, trained on detached features
+	ooCV2, ooCV3 *ModuleList[T]
+	nc           int
+	strides      []int
 
 	anchors *gotorch.Tensor[T] // [1,2,A] cached per shape key
 	strideT *gotorch.Tensor[T] // [1,1,A]
@@ -170,17 +173,24 @@ type Detect[T gotorch.DType] struct {
 // plain Convs); the box branch (cv2) is identical either way, matching the
 // official checkpoints.
 func NewDetect[T gotorch.DType](ch []int, nc int, strides []int, dw bool) (*Detect[T], error) {
-	return newDetect[T](ch, nc, strides, dw, false, 16)
+	return newDetect[T](ch, nc, strides, dw, false, 16, false)
 }
 
 // NewDetectReg builds the head with an explicit reg_max: v26 checkpoints
 // carry reg_max=1 — the box branch regresses 4 distances directly and the
 // DFL integral disappears (the checkpoint stores no dfl parameters).
 func NewDetectReg[T gotorch.DType](ch []int, nc int, strides []int, dw bool, regMax int) (*Detect[T], error) {
-	return newDetect[T](ch, nc, strides, dw, false, regMax)
+	return newDetect[T](ch, nc, strides, dw, false, regMax, false)
 }
 
-func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool, regMax int) (*Detect[T], error) {
+// NewDetectRegDual is NewDetectReg with the one2one training branch of the
+// end-to-end heads (torch one2one_cv2/one2one_cv3) built and registered, so
+// a full-checkpoint state loads by name.
+func NewDetectRegDual[T gotorch.DType](ch []int, nc int, strides []int, dw bool, regMax int) (*Detect[T], error) {
+	return newDetect[T](ch, nc, strides, dw, false, regMax, true)
+}
+
+func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool, regMax int, dual bool) (*Detect[T], error) {
 	d := &Detect[T]{nc: nc, strides: strides}
 	c2 := max(16, ch[0]/4, regMax*4)
 	c3 := max(ch[0], min(nc, 100))
@@ -270,6 +280,20 @@ func newDetect[T gotorch.DType](ch []int, nc int, strides []int, dw, e2e bool, r
 	if err := d.RegisterModule(branchNames[1], &d.cv3.Module); err != nil {
 		return nil, err
 	}
+	if dual { // end-to-end heads: the one2one branch trains on detached features
+		if d.ooCV2, err = build(4*regMax, c2, false); err != nil {
+			return nil, err
+		}
+		if d.ooCV3, err = build(nc, c3, dw); err != nil {
+			return nil, err
+		}
+		if err := d.RegisterModule("one2one_cv2", &d.ooCV2.Module); err != nil {
+			return nil, err
+		}
+		if err := d.RegisterModule("one2one_cv3", &d.ooCV3.Module); err != nil {
+			return nil, err
+		}
+	}
 	return d, nil
 }
 
@@ -281,34 +305,65 @@ func (d *Detect[T]) Mod() *nn.Module[T] { return &d.Module }
 // distribution logits [b, regMax*4, A] and class logits [b, nc, A], both
 // pre-DFL / pre-sigmoid, plus the per-level (h, w) feature shapes.
 func (d *Detect[T]) ForwardListTrain(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
-	cat := func(head *ModuleList[T]) (*gotorch.Tensor[T], [][2]int, error) {
-		ys, err := head.ForwardList(xs)
-		if err != nil {
-			return nil, nil, err
-		}
-		parts := make([]*gotorch.Tensor[T], len(ys))
-		shapes := make([][2]int, len(ys))
-		for i, y := range ys {
-			s := y.Shape() // [b, c, h, w]
-			shapes[i] = [2]int{s[2], s[3]}
-			f, err := y.Reshape(s[0], s[1], s[2]*s[3])
-			if err != nil {
-				return nil, nil, err
-			}
-			parts[i] = f
-		}
-		out, err := parts[0].Cat(parts[1:], 2)
-		return out, shapes, err
-	}
-	box, shapes, err := cat(d.cv2)
+	box, shapes, err := catList(xs, d.cv2)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	cls, _, err := cat(d.cv3)
+	cls, _, err := catList(xs, d.cv3)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return box, cls, shapes, nil
+}
+
+// ForwardListTrainDual additionally runs the one2one branch on detached
+// features (torch: x_detach keeps the one2one loss out of the backbone
+// graph); box2/cls2 are nil on single-head heads.
+func (d *Detect[T]) ForwardListTrainDual(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+	box, cls, shapes, err := d.ForwardListTrain(xs)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if d.ooCV2 == nil {
+		return box, cls, nil, nil, shapes, nil
+	}
+	detached := make([]*gotorch.Tensor[T], len(xs))
+	for i, x := range xs {
+		detached[i] = x.Detach()
+	}
+	box2, shapes2, err := catList(detached, d.ooCV2)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	cls2, _, err := catList(detached, d.ooCV3)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if len(shapes2) != 0 {
+		shapes = shapes2
+	}
+	return box, cls, box2, cls2, shapes, nil
+}
+
+// catList flattens the per-level head outputs to [b, c, A].
+func catList[T gotorch.DType](xs []*gotorch.Tensor[T], head *ModuleList[T]) (*gotorch.Tensor[T], [][2]int, error) {
+	ys, err := head.ForwardList(xs)
+	if err != nil {
+		return nil, nil, err
+	}
+	parts := make([]*gotorch.Tensor[T], len(ys))
+	shapes := make([][2]int, len(ys))
+	for i, y := range ys {
+		s := y.Shape() // [b, c, h, w]
+		shapes[i] = [2]int{s[2], s[3]}
+		f, err := y.Reshape(s[0], s[1], s[2]*s[3])
+		if err != nil {
+			return nil, nil, err
+		}
+		parts[i] = f
+	}
+	out, err := parts[0].Cat(parts[1:], 2)
+	return out, shapes, err
 }
 
 func (d *Detect[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {

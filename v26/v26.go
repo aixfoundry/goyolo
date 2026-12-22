@@ -35,7 +35,9 @@ type layerSpec[T gotorch.DType] struct {
 // Model is a built v26 network.
 type Model[T gotorch.DType] struct {
 	nn.Module[T]
-	g *goyolo.Graph[T]
+	g      *goyolo.Graph[T]
+	det    *goyolo.Detect[T]
+	headIn []int
 }
 
 // New builds the architecture for size and class count (no weights).
@@ -148,14 +150,13 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 			ch22 = ch
 		}
 	}
-	det, err := goyolo.NewDetectReg[T]([]int{ch16, ch19, ch22}, nc, []int{8, 16, 32}, true, 1)
+	det, err := goyolo.NewDetectRegDual[T]([]int{ch16, ch19, ch22}, nc, []int{8, 16, 32}, true, 1)
 	if err != nil {
 		return nil, err
 	}
 	layers = append(layers, goyolo.Layer[T]{From: []int{16, 19, 22}, Module: &det.Module, Multi: det})
 
-	m := &Model[T]{}
-	m.g = goyolo.NewGraph(layers)
+	m := &Model[T]{g: goyolo.NewGraph(layers), det: det, headIn: []int{16, 19, 22}}
 	for i := range layers {
 		if err := m.RegisterModule(fmt.Sprint(i), layers[i].Module); err != nil {
 			return nil, err
@@ -166,6 +167,20 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 
 // Load builds the model for size and copies an exported safetensors state in
 // by exact name.
+// ForwardTrainE2E runs to the raw head outputs for the training loss: the
+// one2many box/cls logits and the one2one branch evaluated on detached
+// features (its loss stays out of the backbone graph), plus level shapes.
+func (m *Model[T]) ForwardTrainE2E(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+	if _, err := m.g.ForwardN(x, m.g.Len()-1); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	xs := make([]*gotorch.Tensor[T], len(m.headIn))
+	for i, f := range m.headIn {
+		xs[i] = m.g.Output(f)
+	}
+	return m.det.ForwardListTrainDual(xs)
+}
+
 func Load[T gotorch.DType](size string, nc int, weightsPath string) (*Model[T], error) {
 	m, err := New[T](size, nc)
 	if err != nil {
@@ -182,8 +197,11 @@ func Load[T gotorch.DType](size string, nc int, weightsPath string) (*Model[T], 
 }
 
 // LoadWeights copies an exported safetensors state into the model by name.
+// Lenient: deploy exports omit the one2one training branch, which then stays
+// at its constructed (untrained) values — present branches still match
+// strictly, and unconsumed keys fail loudly.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
-	return goyolo.LoadStateTensors(&m.Module, st)
+	return goyolo.LoadStateTensorsLenient(&m.Module, st)
 }
 
 // Forward runs the full network; returns [1, 4+nc, anchors].

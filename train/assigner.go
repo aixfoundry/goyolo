@@ -63,7 +63,7 @@ type assignment struct {
 //	pdScores [b*A*nc] sigmoid scores, pdBoxes [b*A*4] predicted pixel xyxy,
 //	anchorXY [A*2] anchor centers in pixels, strides [A] per-anchor stride,
 //	gts per image (normalized xywh).
-func runAssign(batches [][]Target, pdScores, pdBoxes, anchorXY, strides []float32, aCount, nc, topk int) *assignment {
+func runAssign(batches [][]Target, pdScores, pdBoxes, anchorXY, strides []float32, aCount, nc, topk, topk2 int) *assignment {
 	b := len(batches)
 	nMax := 0
 	for _, ts := range batches {
@@ -177,6 +177,36 @@ func runAssign(batches [][]Target, pdScores, pdBoxes, anchorXY, strides []float3
 			if any {
 				fgMask[i*aCount+k] = true
 				gtOf[i*aCount+k] = owner
+			}
+		}
+	}
+
+	// topk2 filter (the one2one assigner): keep only the align-best anchor
+	// per gt; anchors whose assigned gt dropped them leave the fg set
+	if topk2 > 0 && topk2 != topk {
+		for i := range b {
+			for j := range nMax {
+				if !a.gtValid[i][j] {
+					continue
+				}
+				best, bestK := -1.0, -1
+				for k := range aCount {
+					if maskPos[(i*nMax+j)*aCount+k] > 0 {
+						if v := align[(i*nMax+j)*aCount+k]; v > best {
+							best, bestK = v, k
+						}
+					}
+				}
+				for k := range aCount {
+					if k != bestK {
+						maskPos[(i*nMax+j)*aCount+k] = 0
+					}
+				}
+			}
+		}
+		for k := range b * aCount {
+			if fgMask[k] && maskPos[(k/aCount*nMax+gtOf[k])*aCount+k%aCount] == 0 {
+				fgMask[k] = false
 			}
 		}
 	}
