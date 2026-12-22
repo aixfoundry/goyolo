@@ -588,3 +588,12 @@ func iou(a, b Det) float64 {
 	inter := math.Max(0, x2-x1) * math.Max(0, y2-y1)
 	return inter / (a.W*a.H + b.W*b.H - inter)
 }
+
+// ForwardTrain returns the three [yolo] head outputs (yoloOuts order) for
+// the training loss.
+func (m *Model[T]) ForwardTrain(x *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
+	if _, err := m.Forward(x); err != nil {
+		return nil, err
+	}
+	return m.yoloOuts, nil
+}
