@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goyolo — YOLO v1–v12 纯 Go 推理</title>
+<meta name="description" content="goyolo 在纯 Go 张量库 gotorch 上聚合 YOLO v1–v12 全部 12 个版本：零第三方依赖、无 CGO，每个版本带真权重 golden parity 门禁与检测配对测试；权重托管在 Hugging Face。">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf7f2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#120e0a">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="site-header">
+  <div class="wrap header-row">
+    <a class="brand" href="#main" aria-label="goyolo home">goyolo</a>
+    <p class="tagline" style="margin:0;color:var(--muted);font-size:14px">YOLO v1–v12 · 纯 Go 推理</p>
+    <nav class="site-nav" aria-label="Site">
+      <a href="https://github.com/aixfoundry/goyolo">GitHub</a>
+      <a href="https://huggingface.co/aixfoundry/goyolo">Hugging Face 权重</a>
+      <a href="https://pkg.go.dev/github.com/aixfoundry/goyolo">pkg.go.dev</a>
+      <a href="#algo">算法图解</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ============ Hero ============ -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <h1>
+          <span class="rise r1">十二代 YOLO。</span>
+          <span class="rise r2">一个 Go 二进制。</span>
+          <span class="rise r3 accent">逐位对照 PyTorch。</span>
+        </h1>
+        <p class="lede rise r4">v1 到 v12 全部 12 个版本，跑在零第三方依赖的纯 Go 张量库 gotorch 上——
+        无 CGO、无 libtorch、无 Python 环境。每个版本都通过真权重 golden parity 门禁
+        与参考实现的检测逐框配对；权重一键从 Hugging Face 拉取。</p>
+        <div class="install rise r5" role="group" aria-label="Install">
+          <span class="prompt" aria-hidden="true">$</span>
+          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.1.0</code>
+        </div>
+        <p class="micro rise r5">需要 Go 1.27+；权重用 tools/fetch_weights.sh 下载（支持 HF_ENDPOINT 镜像）。</p>
+        <div class="cta rise r6">
+          <a class="btn btn-primary" href="https://github.com/aixfoundry/goyolo">GitHub</a>
+          <a class="btn" href="https://huggingface.co/aixfoundry/goyolo">下载权重</a>
+          <a class="btn" href="#algo">算法图解</a>
+        </div>
+      </div>
+      <div class="rise r4">
+        <pre class="term" aria-label="示例输出"><span class="c"># YOLOv7 @640，bus.jpg</span>
+$ yolo -model v7 -weights yolov7.safetensors -image bus.jpg
+inference: 1.2s  detections: 5
+  class=5  score=0.963 box=(12,231,804,734)
+  class=0  score=0.945 box=(668,392,810,881)
+  class=0  score=0.938 box=(48,399,247,905)
+<span class="c"># decode + NMS 仅 2.5ms；结果与 PyTorch 参考实现逐框一致</span></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 版本 ============ -->
+  <section class="section" id="versions">
+    <div class="wrap">
+      <p class="kicker">Versions</p>
+      <h2>十二代，一代不少</h2>
+      <p class="blurb">每个版本都是独立的 Go 包：配置表 + 块组装，共享根包的块库与解码器。点卡片看该版本的算法动图。</p>
+      <div class="grid">
+        <div class="card"><span class="vtag">v1</span><h3>YOLOv1（2016）</h3><p>检测即回归：7×7 网格逐格回归框与类别，全连接全局上下文。<a href="algo/v1.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v2</span><h3>YOLOv2（2017）</h3><p>darknet-19 + k-means 锚框 + [reorg] passthrough 细粒度特征。<a href="algo/v2.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v3</span><h3>YOLOv3u</h3><p>darknet-53 残差主干 + FPN 三尺度；v8 式 anchor-free DFL 头。<a href="algo/v3.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v4</span><h3>YOLOv4（2020）</h3><p>CSPDarknet53 + Mish + SPP 感受野金字塔 + PANet 双向特征。<a href="algo/v4.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v5</span><h3>YOLOv5u</h3><p>C3 + SPPF（串行池化等价金字塔）+ PAN + 解耦 DFL 头。<a href="algo/v5.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v6</span><h3>YOLOv6-n（2022）</h3><p>RepConv 重参数化：训练多分支、推理单 3×3；EfficientRep + Rep-PAN。<a href="algo/v6.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v7</span><h3>YOLOv7（2022）</h3><p>E-ELAN 梯度路径设计 + SPPCSPC 并行池化 + RepConv 融合头。<a href="algo/v7.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v8</span><h3>YOLOv8（2023）</h3><p>C2f 全中继态拼接；anchor-free 解耦头 + DFL 离散分布回归。<a href="algo/v8.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v9</span><h3>YOLOv9-t（2024）</h3><p>PGI 可编程梯度信息 + GELAN 广义 ELAN + CSP-PAFPN。<a href="algo/v9.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v10</span><h3>YOLOv10（2024）</h3><p>NMS-free：双重标签分配（o2m 监督 + o2o 推理）；SCDown/CIB/PSA。<a href="algo/v10.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v11</span><h3>YOLO11（2024）</h3><p>C3k2 细分块 + C2PSA 位置敏感空间注意力 + 精炼头。<a href="algo/v11.svg">动图 →</a></p></div>
+        <div class="card"><span class="vtag">v12</span><h3>YOLO12（2025）</h3><p>区域注意力 A2C2f——以注意力为中心的网络，O(L²/l·r)。<a href="algo/v12.svg">动图 →</a></p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 快速开始 ============ -->
+  <section class="section" id="quickstart">
+    <div class="wrap">
+      <p class="kicker">Quick start</p>
+      <h2>三步跑起来</h2>
+      <pre class="term"><span class="c"># 1) 安装 CLI</span>
+go install github.com/aixfoundry/goyolo/cmd/yolo@v0.1.0
+
+<span class="c"># 2) 下载权重（国内可 export HF_ENDPOINT=https://hf-mirror.com 免代理）</span>
+goyolo/tools/fetch_weights.sh v7          <span class="c"># 或全部：fetch_weights.sh</span>
+
+<span class="c"># 3) 推理</span>
+yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
+      <div class="note">所有版本共用同一 CLI 形状：<code>-model vN -weights … -image …</code>。
+      v1/v2/v4 直接消费 darknet <code>.weights</code>；v3–v12 消费导出的 <code>.safetensors</code>。
+      权重托管在 <a href="https://huggingface.co/aixfoundry/goyolo">huggingface.co/aixfoundry/goyolo</a>，
+      许可遵循各自上游（GPL-3.0 / AGPL-3.0）。</div>
+    </div>
+  </section>
+
+  <!-- ============ 算法图解 ============ -->
+  <section class="section" id="algo">
+    <div class="wrap">
+      <p class="kicker">Walkthroughs</p>
+      <h2>算法动图</h2>
+      <p class="blurb">十二张自包含的 SMIL 动画（纯 SVG，无脚本），走一遍每个版本的数据流与核心机制——
+      网格回归、reorg 交错、DFL 期望、RepVGG 权重合并、双重标签分配、区域注意力轮询……</p>
+      <div class="grid">
+        <div class="card"><h3><a href="algo/v1.svg">v1.svg</a></h3><p>网格回归 · 全连接上下文</p></div>
+        <div class="card"><h3><a href="algo/v2.svg">v2.svg</a></h3><p>k-means 锚框 · reorg 交错</p></div>
+        <div class="card"><h3><a href="algo/v3.svg">v3.svg</a></h3><p>darknet-53 · FPN · DFL</p></div>
+        <div class="card"><h3><a href="algo/v4.svg">v4.svg</a></h3><p>CSP · Mish · SPP · PANet</p></div>
+        <div class="card"><h3><a href="algo/v5.svg">v5.svg</a></h3><p>C3 · SPPF · 解耦 DFL 头</p></div>
+        <div class="card"><h3><a href="algo/v6.svg">v6.svg</a></h3><p>RepVGG 权重合并 · Rep-PAN</p></div>
+        <div class="card"><h3><a href="algo/v7.svg">v7.svg</a></h3><p>E-ELAN · SPPCSPC · RepConv</p></div>
+        <div class="card"><h3><a href="algo/v8.svg">v8.svg</a></h3><p>C2f · 解耦头 · DFL 分布</p></div>
+        <div class="card"><h3><a href="algo/v9.svg">v9.svg</a></h3><p>PGI · GELAN · CSP-PAFPN</p></div>
+        <div class="card"><h3><a href="algo/v10.svg">v10.svg</a></h3><p>双重标签分配 · NMS-free</p></div>
+        <div class="card"><h3><a href="algo/v11.svg">v11.svg</a></h3><p>C3k2 · C2PSA 注意力</p></div>
+        <div class="card"><h3><a href="algo/v12.svg">v12.svg</a></h3><p>区域注意力 · A2C2f</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 性能 ============ -->
+  <section class="section" id="perf">
+    <div class="wrap">
+      <p class="kicker">Performance</p>
+      <h2>CPU 前向延迟</h2>
+      <p class="blurb">32 线程 EPYC，batch=1，fp32。decode + NMS 约 2.5ms。与 PyTorch CPU（oneDNN）的差距来自
+      gotorch 的位级 parity 契约：不用 FMA、严格左折累加——换位级可复现的结果。</p>
+      <table>
+        <thead><tr><th>版本</th><th>默认构建（纯 Go）</th><th>GOEXPERIMENT=simd</th><th>FLOPs</th></tr></thead>
+        <tbody>
+          <tr><td>YOLOv7 @640</td><td>2.2s</td><td class="good">1.2s</td><td>36.9G</td></tr>
+          <tr><td>YOLOv3u @640</td><td>4.5s</td><td class="good">1.8s</td><td>~65G</td></tr>
+          <tr><td>YOLOv4 @608</td><td>4.2s</td><td class="good">2.5s</td><td>~60G</td></tr>
+          <tr><td>YOLOv1 @448</td><td>0.89s</td><td class="good">0.32s</td><td>~13G</td></tr>
+          <tr><td>v8/v9/v10/v11/v12-n @640</td><td>0.4–0.7s</td><td>—</td><td>轻量</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ============ 数值保证 ============ -->
+  <section class="section" id="parity">
+    <div class="wrap">
+      <p class="kicker">Numerics</p>
+      <h2>数值保证</h2>
+      <div class="note">每个版本带两道门禁：<strong>golden parity</strong>（逐层对照 PyTorch 参考实现，
+      atol 1e-2 / rtol 2e-2）与<strong>检测配对</strong>（与参考实现的预测框逐框配对，无漏检、无多检）。
+      gotorch 的并行内核按输出分区、不改累加顺序——默认构建与 <code>GOEXPERIMENT=simd</code>
+      构建、不同线程数下结果逐位一致。</div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    goyolo 与 gotorch 采用 <a href="https://github.com/aixfoundry/goyolo/blob/main/LICENSE">MIT + NO CLAUDE（MITNC-1.0）</a>；
+    权重文件遵循各自上游许可（GPL-3.0 / AGPL-3.0）。
+  </div>
+</footer>
+</body>
+</html>
