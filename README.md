@@ -154,3 +154,13 @@ go test ./...
 - 每个版本包只做「配置表 + 块组装」；块复用根包，避免跨版本重复实现。
 - `package v8` 风格命名（模块名已含 yolo，不写 yolovN）。
 - bus.jpg 来自 ultralytics assets（AGPL-3），仅作测试夹具。
+
+## License
+
+goyolo and gotorch are licensed under the **MIT + NO CLAUDE License
+(MITNC-1.0)** — see [LICENSE](LICENSE). Claude and other Excluded Parties as
+defined in the license are granted no rights to this software.
+
+The model weight files keep their upstream licenses (GPL-3.0 / AGPL-3.0 —
+see the upstream repositories linked in the version table above); they are
+referenced here solely for pure-Go inference.
