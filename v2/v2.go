@@ -278,27 +278,61 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 // c2 = k%oc, off = k/oc, w2 = i*s + off%s, h2 = j*s + off/s. The buffer is
 // calloc'd to the [C*s², H/s, W/s] view size while the loop fills only the
 // [C, H, W] prefix, so the tail stays zero exactly as in darknet.
+// The mapping is a bijection, so the backward is its inverse scatter
+// (recorded via gotorch.Custom — inference never needed it, training does).
 func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	b, c, h, w := s[0], s[1], s[2], s[3]
 	stride := 2
 	oc := c / (stride * stride)
 	W2, H2 := w*stride, h*stride
-	in := x.Data()
-	out := make([]T, b*(c*stride*stride)*(h/stride)*(w/stride)) // calloc-sized view buffer, zero tail
+	outN := b * (c * stride * stride) * (h / stride) * (w / stride)
+	inIdx := make([]int, outN) // output position → input position
 	for bb := range b {
 		for k := range c {
 			c2, off := k%oc, k/oc
 			for j := range h {
 				for i := range w {
 					outIdx := i + w*(j+h*(k+c*bb))
-					inIdx := (i*stride + off%stride) + W2*((j*stride+off/stride)+H2*(c2+oc*bb))
-					out[outIdx] = in[inIdx]
+					inIdx[outIdx] = (i*stride + off%stride) + W2*((j*stride+off/stride)+H2*(c2+oc*bb))
 				}
 			}
 		}
 	}
-	return gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
+	return gotorch.Custom("goyolo.v2reorg", []*gotorch.Tensor[T]{x},
+		func() (*gotorch.Tensor[T], error) {
+			in := x.Data()
+			out := make([]T, outN)
+			for o, ii := range inIdx {
+				out[o] = in[ii]
+			}
+			return gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
+		},
+		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
+			gd := g.Data()
+			gin := make([]T, b*c*h*w)
+			for o, ii := range inIdx {
+				gin[ii] = addV2(gin[ii], gd[o])
+			}
+			gt, err := gotorch.New(gin, s...)
+			if err != nil {
+				return nil, err
+			}
+			return []*gotorch.Tensor[T]{gt}, nil
+		})
+}
+
+// addV2 adds two DType values via float64 (DType has no arithmetic).
+func addV2[T gotorch.DType](a, b T) T {
+	var z T
+	switch any(z).(type) {
+	case float32:
+		return any(float32(float64(any(a).(float32)) + float64(any(b).(float32)))).(T)
+	case float64:
+		return any(any(a).(float64) + any(b).(float64)).(T)
+	default:
+		return any(any(a).(bool) || any(b).(bool)).(T)
+	}
 }
 
 // Det is one decoded v2 detection in normalized [0,1] image coordinates.

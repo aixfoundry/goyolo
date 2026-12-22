@@ -43,3 +43,22 @@ entry_index(l,b,n*h*w+j*w+i,off) = ((b*na+n)*(classes+coords+1)+off)*h*w + j*w +
   goyolo [loc,k,C]）——v2/v4 的导出脚本 dump 梯度/权重前先与 Go 侧核对布局
 - flat 索引的 base = b*PER（PER = 每图元素数），勿双重乘 locs
 - python 参考脚本的 noobj 涂抹必须逐图限制在 conf 段内（勿一刀切到尾部）
+
+## v2 实现后的补充教训（exporter 调试实录）
+- **UL venv 的 F.batch_norm(training=True) 不可信**：与教科书 batch-stat 公式
+  不一致且 running 统计不更新（eval 模式正常）。参考脚本一律手写
+  mean/var 归一化 + 手工 buffer 更新（0.9×old + 0.1×batch、var 用无偏）。
+  gotorch 的 BN train-mode 前向/反传与教科书逐位一致（已单独验证）。
+- **darknet region 的激活范围**：每个 anchor 各自 sigmoid(x/y/obj)、各自
+  softmax(classes)——参考脚本容易写成 anchor0-only sigmoid 或跨 anchor
+  联合 softmax，两侧都踩过。
+- **解码时 w/h = exp(raw logit)**（ch2,3 未被激活），不是 exp(sigmoid)；
+  gating 的 best_iou 和 rescore 的 obj 目标都用这个解码。
+- **objw 的 noobj 涂抹覆盖每个 anchor 的 conf 通道**（ch = n*25+4），
+  别只写 anchor0。
+- **darknet 权重流最后一层 conv 是 bias 在前、weight 在后**（无 BN 层）。
+- reorg 对训练是 bijection，反向是逆散射——goyolo v2 的 reorg 已通过
+  gotorch.Custom 接上自定义反传（推理路径行为逐位不变）。
+- v2 门禁 lr 1e-6（同 v1 理由：obj/noobj 梯度大，lr 1e-4 两步即发散）；
+  梯度/状态/最终容差放宽到 6e-2/4e-2/6e-2（22 层无残差链 + train-mode
+  BN 批统计耦合放大核噪声至 2-6%，BN 反传本身已单独验证为精确）。
