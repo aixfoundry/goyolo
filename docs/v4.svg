@@ -12,10 +12,10 @@
     <rect width="120" height="66" rx="6" fill="#dbeafe" stroke="#2563eb"/>
     <text x="60" y="24" font-size="12" text-anchor="middle" fill="#1e3a8a">输入特征</text>
     <text x="60" y="42" font-size="11" text-anchor="middle" fill="#1e3a8a">（来自下层）</text>
-    <rect x="150" y="6" width="80" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
-    <text x="190" y="23" font-size="11" text-anchor="middle" fill="#1e3a8a">trans 1×1（一半）</text>
-    <rect x="150" y="38" width="80" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
-    <text x="190" y="55" font-size="11" text-anchor="middle" fill="#1e3a8a">trans 1×1（直连）</text>
+    <rect x="140" y="6" width="90" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="185" y="23" font-size="11" text-anchor="middle" fill="#1e3a8a">1×1（一半）</text>
+    <rect x="140" y="38" width="90" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="185" y="55" font-size="11" text-anchor="middle" fill="#1e3a8a">1×1（直连）</text>
     <rect x="260" y="6" width="110" height="24" rx="4" fill="#dbeafe" stroke="#2563eb"/>
     <text x="315" y="23" font-size="11" text-anchor="middle" fill="#1e3a8a">若干 Bottleneck</text>
     <g transform="translate(400,0)">
@@ -24,9 +24,9 @@
       <text x="60" y="42" font-size="11" text-anchor="middle" fill="#1e3a8a">→ 1×1 过渡卷积</text>
     </g>
     <g stroke="#1e40af" stroke-width="2" fill="none" marker-end="url(#a)">
-      <path d="M120,18 L146,18 M232,18 H256 M232,50 L396,50 M372,18 L396,32"/>
+      <path d="M120,18 L136,18 M232,18 H256 M232,50 L396,50 M372,18 L396,32"/>
     </g>
-    <path d="M120,50 H146" stroke="#1e40af" stroke-width="2" marker-end="url(#a)"/>
+    <path d="M120,50 H136" stroke="#1e40af" stroke-width="2" marker-end="url(#a)"/>
     <circle r="4" fill="#1e40af"><animateMotion dur="2s" repeatCount="indefinite" path="M125,18 H252 M236,18 H254"/></circle>
     <circle r="4" fill="#1e40af"><animateMotion dur="2s" begin="0.8s" repeatCount="indefinite" path="M125,50 H392"/></circle>
     <text x="540" y="24" font-size="12" fill="#475569">梯度流分流 → 复用计算、</text>
@@ -43,7 +43,7 @@
     <path d="M0,60 C30,60 55,54 75,42 C95,32 110,24 130,20 C150,16 168,14 180,13" fill="none" stroke="#2563eb" stroke-width="3"/>
     <path d="M0,60 H180" stroke="#94a3b8" stroke-dasharray="4 3"/>
     <text x="8" y="50" font-size="10" fill="#64748b">0</text>
-    <text x="90" y="82" font-size="11" fill="#475569">x·tanh(softplus(x)) = x·tanh(ln(1+eˣ))</text>
+    <text x="14" y="82" font-size="11" fill="#475569">x·tanh(ln(1+eˣ))</text>
   </g>
   <text x="250" y="265" font-size="12" fill="#475569">比 ReLU/LeakyReLU 更平滑、允许轻微负值流过，深层更稳；</text>
   <text x="250" y="286" font-size="12" fill="#475569">goyolo 位级复刻 softplus+tanh（torch 钉值），simd 下仍并行</text>
@@ -80,7 +80,7 @@
   <text x="30" y="440" font-size="14" fill="#172554" font-weight="bold">Neck：PANet——FPN 自顶向下之后再自底向上强化</text>
   <g transform="translate(50,455)">
     <rect width="150" height="34" rx="6" fill="#fecaca" stroke="#dc2626"/>
-    <text x="75" y="22" font-size="11" text-anchor="middle" fill="#7f1d1d">P5 19×19 ↓ 自顶向下</text>
+    <text x="75" y="22" font-size="11" text-anchor="middle" fill="#7f1d1d">P5 19×19 ↓</text>
     <rect x="170" width="150" height="34" rx="6" fill="#fed7aa" stroke="#ea580c"/>
     <text x="245" y="22" font-size="11" text-anchor="middle" fill="#7c2d12">P4 38×38</text>
     <rect x="340" width="150" height="34" rx="6" fill="#d9f99d" stroke="#65a30d"/>
@@ -89,7 +89,6 @@
     <path d="M412,40 H348 M280,40 H216 M148,40 H84" stroke="#7c3aed" stroke-width="2" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
     <text x="440" y="34" font-size="11" fill="#7c3aed">← 再自底向上：低层精确定位</text>
     <text x="440" y="52" font-size="11" fill="#7c3aed">回传给高层（PANet 增强路径）</text>
-    <text x="440" y="70" font-size="11" fill="#475569">3×[yolo] 头：每格 3 锚框</text>
   </g>
   <text x="30" y="520" font-size="12" fill="#475569">3×[yolo] 头：输出 (5+80)×3 通道 → per-class NMS</text>
   <text x="30" y="536" font-size="12" fill="#475569">goyolo/v4：解析 AlexeyAB yolov4.cfg 逐层装配，直接加载官方 yolov4.weights；golden parity + 与 darknet 二进制逐框配对</text>

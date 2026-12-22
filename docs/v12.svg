@@ -61,8 +61,7 @@
     <rect x="100" y="50" width="100" height="50" fill="#fb923c" opacity="0.3"><animate attributeName="opacity" values="0.3;0.3;0.3;0.9;0.3" dur="4s" repeatCount="indefinite"/></rect>
     <line x1="100" y1="0" x2="100" y2="100" stroke="#7c2d12" stroke-width="2"/>
     <line x1="0" y1="50" x2="200" y2="50" stroke="#7c2d12" stroke-width="2"/>
-    <text x="50" y="30" font-size="10" text-anchor="middle" fill="#431407">区域 1：区域内注意力激活</text>
-    <text x="50" y="45" font-size="10" text-anchor="middle" fill="#431407">（其余区域空闲，算力 ÷l）</text>
+    <text x="50" y="30" font-size="10" text-anchor="middle" fill="#431407">区域 1</text>
     <text x="230" y="30" font-size="12" fill="#57534e">跨区域目标靠 PAN 双向特征融合补上；</text>
     <text x="230" y="52" font-size="12" fill="#57534e">区域注意力在保持「每个位置都能看到</text>
     <text x="230" y="74" font-size="12" fill="#57534e">大片上下文」的同时，把注意力开销</text>

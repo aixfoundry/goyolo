@@ -33,22 +33,21 @@
     <rect width="110" height="40" rx="6" fill="#d9f99d" stroke="#65a30d"/>
     <text x="55" y="25" font-size="12" text-anchor="middle" fill="#365314">特征输入</text>
     <g transform="translate(140,0)">
-      <rect width="90" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="45" y="25" font-size="12" text-anchor="middle" fill="#365314">maxpool 5×5</text>
-      <rect x="100" width="90" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="145" y="25" font-size="12" text-anchor="middle" fill="#365314">maxpool 5×5</text>
-      <rect x="200" width="90" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="245" y="25" font-size="12" text-anchor="middle" fill="#365314">maxpool 5×5</text>
+      <rect width="72" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="36" y="25" font-size="11" text-anchor="middle" fill="#365314">maxpool 5</text>
+      <rect x="86" width="72" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="122" y="25" font-size="11" text-anchor="middle" fill="#365314">maxpool 5</text>
+      <rect x="172" width="72" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="208" y="25" font-size="11" text-anchor="middle" fill="#365314">maxpool 5</text>
     </g>
     <g stroke="#365314" stroke-width="2" fill="none" marker-end="url(#a)">
-      <path d="M112,20 H136 M232,20 H236 M332,20 H336"/>
+      <path d="M112,20 H136 M214,20 H222 M298,20 H308"/>
     </g>
-    <path d="M232,32 H250 M332,32 H350" stroke="#7c3aed" stroke-width="2" fill="none" stroke-dasharray="4 3"/>
-    <rect x="370" width="140" height="40" rx="6" fill="#d9f99d" stroke="#65a30d"/>
-    <text x="440" y="18" font-size="12" text-anchor="middle" fill="#365314">Concat 全部拼接</text>
-    <text x="440" y="34" font-size="11" text-anchor="middle" fill="#365314">通道 ×4</text>
-    <path d="M340,34 H366" stroke="#7c3aed" stroke-width="2" marker-end="url(#a)"/>
+    <rect x="398" width="140" height="40" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="468" y="18" font-size="12" text-anchor="middle" fill="#365314">Concat 全部拼接</text>
+    <text x="468" y="34" font-size="11" text-anchor="middle" fill="#365314">通道 ×4</text>
+    <path d="M384,34 H394" stroke="#7c3aed" stroke-width="2" marker-end="url(#a)"/>
     <circle r="4" fill="#365314"><animateMotion dur="2.2s" repeatCount="indefinite" path="M116,20 H232 M268,20 H328 M368,20 H366"/></circle>
     <circle r="4" fill="#7c3aed"><animateMotion dur="2.2s" begin="0.5s" repeatCount="indefinite" path="M236,34 H246 M336,34 H346 M354,34 H366"/></circle>
-    <text x="540" y="16" font-size="12" fill="#475569">三个串行 5×5 池化 ≈ 一次 5/9/13 感受野</text>
-    <text x="540" y="36" font-size="12" fill="#475569">（5×5 叠加两次等效 9×9，三次等效 13×13）</text>
+    <text x="600" y="16" font-size="12" fill="#475569">串行 5×5 ×3 ≈ 5/9/13 感受野</text>
+    <text x="600" y="36" font-size="12" fill="#475569">（两次等效 9×9，三次等效 13×13）</text>
   </g>
 
   <!-- PAN -->
@@ -60,7 +59,6 @@
     <path d="M142,15 L166,15 M312,15 L336,15" stroke="#365314" stroke-width="2" marker-end="url(#a)"/>
     <rect x="340" y="45" width="140" height="30" rx="6" fill="#e9d5ff" stroke="#7c3aed"/><text x="410" y="65" font-size="11" text-anchor="middle" fill="#4c1d95">↓ +P4′→C3</text>
     <rect x="170" y="45" width="140" height="30" rx="6" fill="#e9d5ff" stroke="#7c3aed"/><text x="240" y="65" font-size="11" text-anchor="middle" fill="#4c1d95">↓ +P5′→C3</text>
-    <path d="M410,77 H410 V45" stroke="#7c3aed" stroke-width="2" fill="none" marker-end="url(#a)"/>
     <path d="M340,60 H314 M170,60 H144" stroke="#7c3aed" stroke-width="2" fill="none" marker-end="url(#a)"/>
     <text x="510" y="55" font-size="12" fill="#475569">出三个尺度的检测特征：</text>
     <text x="510" y="75" font-size="12" fill="#475569">80×80 / 40×40 / 20×20</text>

@@ -53,9 +53,9 @@
     <circle r="4" fill="#1d4ed8">
       <animateMotion dur="2s" begin="1s" repeatCount="indefinite" path="M322,88 L352,100"/>
     </circle>
-    <text x="440" y="66" font-size="12" fill="#57534e">深层语义向下传：</text>
-    <text x="440" y="86" font-size="12" fill="#57534e">小目标拿到强特征</text>
-    <text x="440" y="106" font-size="12" fill="#57534e">三个尺度各自独立出检测</text>
+    <text x="600" y="66" font-size="12" fill="#57534e">深层语义向下传：</text>
+    <text x="600" y="86" font-size="12" fill="#57534e">小目标拿到强特征</text>
+    <text x="600" y="106" font-size="12" fill="#57534e">三个尺度各自独立出检测</text>
   </g>
 
   <!-- anchor-free 头 + DFL -->
@@ -81,8 +81,8 @@
         <rect x="20" y="10" width="16" height="34" fill="#60a5fa"><animate attributeName="height" values="34;38;34" dur="1.5s" repeatCount="indefinite"/></rect>
         <rect x="40" y="26" width="16" height="18" fill="#93c5fd"/>
         <rect x="60" y="34" width="16" height="10" fill="#93c5fd"/>
-        <text x="4" y="58" font-size="9" fill="#1e3a8a">bin0</text><text x="24" y="58" font-size="9" fill="#1e3a8a">bin1</text>
-        <text x="44" y="58" font-size="9" fill="#1e3a8a">bin2</text><text x="64" y="58" font-size="9" fill="#1e3a8a">bin3</text>
+        <text x="8" y="58" font-size="9" fill="#1e3a8a">0</text><text x="30" y="58" font-size="9" fill="#1e3a8a">1</text>
+        <text x="52" y="58" font-size="9" fill="#1e3a8a">2</text><text x="74" y="58" font-size="9" fill="#1e3a8a">3</text>
         <text x="90" y="24" font-size="12" fill="#57534e">softmax 概率 × bin 位移求和</text>
         <text x="90" y="44" font-size="12" fill="#57534e">→ 亚像素精度的边框回归</text>
       </g>
@@ -90,7 +90,7 @@
   </g>
 
   <!-- 三尺度输出 -->
-  <g transform="translate(30,500)">
+  <g transform="translate(30,490)">
     <rect width="170" height="28" rx="4" fill="#fecaca" stroke="#dc2626"/>
     <text x="85" y="19" font-size="12" text-anchor="middle" fill="#7f1d1d">P5 20×20 大目标</text>
     <rect x="185" width="170" height="28" rx="4" fill="#fed7aa" stroke="#ea580c"/>
