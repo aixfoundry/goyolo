@@ -62,3 +62,66 @@ entry_index(l,b,n*h*w+j*w+i,off) = ((b*na+n)*(classes+coords+1)+off)*h*w + j*w +
 - v2 门禁 lr 1e-6（同 v1 理由：obj/noobj 梯度大，lr 1e-4 两步即发散）；
   梯度/状态/最终容差放宽到 6e-2/4e-2/6e-2（22 层无残差链 + train-mode
   BN 批统计耦合放大核噪声至 2-6%，BN 反传本身已单独验证为精确）。
+
+## v4 完整转写参考（yolov4.cfg + yolo_layer.c/box.c，已核对源码；实现以此为准）
+
+### cfg [yolo] ×3 头（testdata/yolov4.cfg）
+- mask 0,1,2 / 3,4,5 / 6,7,8；anchors 同 v2 9 组；classes=80
+- scale_x_y = 1.2 / 1.1 / 1.05（按头递减）
+- iou_loss=ciou, iou_normalizer=0.07, cls_normalizer=1, obj_normalizer 默认 1
+- ignore_thresh=0.7（best_match_iou 门控），truth_thresh=1（永不触发）
+- max_delta=5（CIoU delta 截断 ±5），iou_thresh=0.213（额外 anchor 赋框）
+- label_smooth_eps 未设 → 0；classes_multipliers NULL → 1；objectness_smooth=0
+- 无 balance/delta_normalizer（默认 1）
+
+### 前向激活（forward=0, new_coords=0）
+- x,y = sigmoid(x)·scale_x_y − 0.5·(scale_x_y−1)（再 /lw 得归一化）
+- w = exp(raw)·biases[2n]/net_w；h 同；obj、80 类 = sigmoid（LOGISTIC）
+- entry_index 布局同 v2：(b*n + loc)*NV + ch)*hw … ch: 4 box | 1 obj | 80 cls
+
+### delta 规则（process_batch，identity backward）
+1. 每 (cell, mask anchor)：解码 pred；best_match_iou = class_id 匹配（compare_yolo_class
+   conf 0.25）中 IoU 最大；best_iou = 全 truth IoU 最大。
+   obj delta = 1·(0 − out[obj])；若 best_match_iou > 0.7 → obj delta = 0。
+2. 每 truth：cell = floor(x·lw), floor(y·lh)；best_n = 全 9 anchor 中
+   anchor-only（bias/net_w）IoU 最大；mask_n = best_n 在本层 mask 的下标；
+   若 ≥0：
+   - box：CIoU delta（见下），scale = (2 − truth.w·truth.h)，× iou_normalizer(0.07)，
+     clip ±5，累加（该 cell 的 box delta 初始 0）
+   - obj delta = 1·(1 − out[obj])（直接赋值，覆盖 noobj）
+   - class：全 80 通道 delta = onehot − out（label_smooth=0），truth 类 ×1
+3. iou_thresh 循环：全 9 anchor 中 n ≠ best_n 且 anchor-IoU > 0.213 的 mask_n：
+   同样 box CIoU delta 累加 + obj delta = (1−out) 赋值 + class 全 80 重写
+4. averages_yolo_deltas（iou_thresh<1 时执行）：对 delta[obj]!=0 的 (cell, mask
+   anchor)：classes_in_one_box = 该 80 类 delta 中 >0 的个数（通常=1，truth 类），
+   box delta /= 该数（→ 通常无操作，但要忠实实现）
+5. cost = Σ delta²；backward = identity（net.delta += l.delta，无激活导数）
+
+### CIoU delta（dx_box_iou, CIOU；注意 GDarknet 的 dt/db/dl/dr 已经是 dx/dy/dw/dh）
+pred t/b/l/r = 中心±半宽高（to_tblr），取 pred_t=min(t,b) 等：
+- X=pred 面积, Xhat=truth 面积, I=重叠, U=X+Xhat−I
+- dI_wrt_t = pred_t>truth_t ? −Iw : 0；dI_wrt_b = pred_b<truth_b ? Iw : 0；l/r 同理
+- dU = dX − dI（dX_wrt_t=−(r−l), _b=+(r−l), _l=−(b−t), _r=+(b−t)）
+- p_dt = (U·dI_t − I·dU_t)/U²（U>0），四角同理；corner 选择：
+  p_dt/dt 互换按 pred_tblr.top<bot（正常框 p_dt=dt, p_db=db）
+- CIOU 附加（C>0）：S=(dx)²+(dy)²（中心距²）；Cw,Ch = 最小外包框宽高；C=Cw²+Ch²
+  p_dx += (2(tx−px)C − (2Cw·dCw_dx + 2Ch·dCh_dx)S)/C²；p_dy 同（y 向）
+  p_dw += (2Cw·dCw_dw + 2Ch·dCh_dw)S/C² + alpha·ar_dw；p_dh 同 + alpha·ar_dh
+  其中 dCt_dy = pred_t<truth_t ? 1 : 0, dCt_dh = pred_t<truth_t ? −0.5 : 0；
+  dCb_dy = pred_b>truth_b ? 1 : 0, dCb_dh = pred_b>truth_b ? 0.5 : 0；
+  dCl_dx = pred_l<truth_l ? 1 : 0, dCl_dw = 同 ? −0.5 : 0；
+  dCr_dx = pred_r>truth_r ? 1 : 0, dCr_dw = 同 ? 0.5 : 0；dCw = dCr − dCl, dCh = dCb − dCt
+  ar_gt=truth.w/h, ar_pred=pred.w/h；ar_loss = 4/π²·(atan ar_gt − atan ar_pred)²
+  alpha = ar_loss/(1 − I/U + ar_loss + 1e-6)；ar_dw = 8/π²·(atan ar_gt−atan ar_pred)·pred.h
+  ar_dh = −8/π²·(...)·pred.w
+  Iw≤0||Ih≤0 时：p_* 直接 = CIOU 附加项（不含 IoU 项）
+- yolo_layer 映射：dx=ddx.dt=p_dx, dy=ddx.db=p_dy, dw=ddx.dl=p_dw·exp(raw_w),
+  dh=ddx.dr=p_dh·exp(raw_h)；再 ×iou_normalizer×scale(2−area)，clip ±5
+
+### 自然的 Go/torch 转写形态（与 v1/v2 平面法不同！）
+- cls/obj 组：SSE 平面（t' = t − a + raw），同 v2 机制 ✓ autograd 自然
+- box 组：darknet 的 CIoU delta 是手写梯度常数（非 SSE 残差）→ 用**线性项**：
+  L_box = Σ coef_i·(raw0_i − raw_i)（raw0 = 当前 raw 的 detach 常数），
+  ∂L/∂raw = +coef = darknet delta ✓；两侧同构即可 parity。
+  items 报告：box = Σ delta²（darknet cost 的 box 部分，常数可门禁）
+- 头结构：m.yoloOuts（3 头）已在 Forward 中填充；DecodeYolo 按 yoloRows 遍历
