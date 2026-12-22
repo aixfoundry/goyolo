@@ -2,5 +2,7 @@ github.com/aixfoundry/gotorch v0.4.0 h1:w+qrovk+WurymrZzimyjfiyJ+wCqmAYwYzj4Z4bX
 github.com/aixfoundry/gotorch v0.4.0/go.mod h1:bTXBkOw/U9sty5fXVxuQrJftk+hxokabXB4ehQT+OVo=
 github.com/aixfoundry/gotorch v0.4.1-0.20261222070258-6d6dcd7a894b h1:AlFZY8n3WniRnzd8bA54NxuPmN1dJs88VwNJRM6fp9s=
 github.com/aixfoundry/gotorch v0.4.1-0.20261222070258-6d6dcd7a894b/go.mod h1:bTXBkOw/U9sty5fXVxuQrJftk+hxokabXB4ehQT+OVo=
+github.com/aixfoundry/gotorch v0.4.1-0.20261222122024-cb0d6d6abb0f h1:r5d5f/peqqzVCEGOKpRfkWAbtC3RxmF3m2gBM/pDQlE=
+github.com/aixfoundry/gotorch v0.4.1-0.20261222122024-cb0d6d6abb0f/go.mod h1:bTXBkOw/U9sty5fXVxuQrJftk+hxokabXB4ehQT+OVo=
 golang.org/x/image v0.18.0 h1:jGzIakQa/ZXI1I0Fxvaa9W7yP25TqT6cHIHn+6CqvSQ=
 golang.org/x/image v0.18.0/go.mod h1:4yyo5vMFQjVjUcVk4jEQcU9MGy/rulF5WvUILseCM2E=

@@ -31,6 +31,7 @@ type Config struct {
 	WeightDecay  float64
 	WarmupEpochs float64 // linear lr warmup over this many epochs
 	FlipP        float64 // horizontal flip probability
+	EMADecay     float64 // parameter EMA decay (0 disables; ultralytics uses 0.9999)
 	Seed         int64
 	OutDir       string // checkpoint directory (empty → no saving)
 	Log          io.Writer
@@ -102,6 +103,10 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	rng := rand.New(rand.NewSource(cfg.Seed))
 	step := 0
 	lr := cfg.Lr0
+	var ema *EMA
+	if cfg.EMADecay > 0 {
+		ema = NewEMA(t.Model, cfg.EMADecay)
+	}
 	history := make([][3]float64, 0, cfg.Epochs)
 	for epoch := range cfg.Epochs {
 		idx := shuffled(n, rng)
@@ -133,6 +138,9 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			}
 			opt.Step(nil)
 			opt.ZeroGrad()
+			if ema != nil {
+				ema.Update()
+			}
 			for i := range sums {
 				sums[i] += items[i]
 			}
@@ -154,6 +162,17 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	if cfg.OutDir != "" {
 		if err := t.saveCheckpoint(opt, filepath.Join(cfg.OutDir, "last.safetensors")); err != nil {
 			return nil, err
+		}
+		if ema != nil { // evaluation/export weights: the EMA averages
+			if err := ema.CopyTo(t.Model); err != nil {
+				return nil, err
+			}
+			if err := t.saveCheckpoint(opt, filepath.Join(cfg.OutDir, "last_ema.safetensors")); err != nil {
+				return nil, err
+			}
+			if err := ema.Restore(t.Model); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return history, nil

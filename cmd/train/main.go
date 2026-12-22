@@ -65,6 +65,7 @@ func main() {
 	wd := flag.Float64("weight-decay", 0.0005, "SGD weight decay")
 	warmup := flag.Float64("warmup-epochs", 3, "linear warmup epochs")
 	flip := flag.Float64("flip", 0.5, "horizontal flip probability")
+	ema := flag.Float64("ema", 0.9999, "parameter EMA decay (0 disables)")
 	out := flag.String("out", "", "checkpoint dir (default runs/<model>)")
 	flag.Parse()
 
@@ -103,7 +104,7 @@ func main() {
 		Cfg: train.Config{
 			Epochs: *epochs, BatchSize: *batch,
 			Lr0: *lr0, Lrf: *lrf, Momentum: 0.937, WeightDecay: *wd,
-			WarmupEpochs: *warmup, FlipP: *flip,
+			WarmupEpochs: *warmup, FlipP: *flip, EMADecay: *ema,
 			Seed: 1, OutDir: *out, Log: os.Stdout,
 		},
 	}
