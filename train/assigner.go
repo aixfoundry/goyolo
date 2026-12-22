@@ -63,7 +63,7 @@ type assignment struct {
 //	pdScores [b*A*nc] sigmoid scores, pdBoxes [b*A*4] predicted pixel xyxy,
 //	anchorXY [A*2] anchor centers in pixels, strides [A] per-anchor stride,
 //	gts per image (normalized xywh).
-func runAssign(batches [][]Target, pdScores, pdBoxes, anchorXY, strides []float32, aCount, nc, topk, topk2 int) *assignment {
+func runAssign(batches [][]Target, pdScores, pdBoxes, anchorXY, strides []float32, aCount, nc, topk, topk2 int, imgsz int) *assignment {
 	b := len(batches)
 	nMax := 0
 	for _, ts := range batches {
@@ -85,19 +85,19 @@ func runAssign(batches [][]Target, pdScores, pdBoxes, anchorXY, strides []float3
 		a.gtValid[i] = make([]bool, nMax)
 		a.gtCls[i] = make([]float32, nMax)
 		for j, t := range ts {
-			// square letterbox: pixel scale is 640 on both axes; stride_val
+			// square letterbox: pixel scale is imgsz on both axes; stride_val
 			// widening happens in pixel units (tal.py wh < stride_val)
-			ow := t.W * 640
-			oh := t.H * 640
+			ow := t.W * float32(imgsz)
+			oh := t.H * float32(imgsz)
 			if ow < float32(a.strideVal) {
 				ow = float32(a.strideVal)
 			}
 			if oh < float32(a.strideVal) {
 				oh = float32(a.strideVal)
 			}
-			cx, cy := t.X*640, t.Y*640
+			cx, cy := t.X*float32(imgsz), t.Y*float32(imgsz)
 			orig := a.gtXYXY[i][j*4 : j*4+4]
-			orig[0], orig[1], orig[2], orig[3] = cx-t.W*640/2, cy-t.H*640/2, cx+t.W*640/2, cy+t.H*640/2
+			orig[0], orig[1], orig[2], orig[3] = cx-t.W*float32(imgsz)/2, cy-t.H*float32(imgsz)/2, cx+t.W*float32(imgsz)/2, cy+t.H*float32(imgsz)/2
 			ocx, ocy := (orig[0]+orig[2])/2, (orig[1]+orig[3])/2
 			en := enlarged[i][j*4 : j*4+4]
 			en[0], en[1], en[2], en[3] = ocx-ow/2, ocy-oh/2, ocx+ow/2, ocy+oh/2

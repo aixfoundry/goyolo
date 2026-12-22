@@ -68,6 +68,30 @@ func LoadImageTensor(path string, imgsz int) (*gotorch.Tensor[float32], Letterbo
 	return t, lb, nil
 }
 
+// LoadImageSquare letterboxes like the training pipeline: fit within imgsz
+// and pad to a square imgsz×imgsz canvas (gray 114) — the semantics the
+// training target mapping assumes. Returns the [1,3,imgsz,imgsz] RGB/255
+// CHW input.
+func LoadImageSquare(path string, imgsz int) (*gotorch.Tensor[float32], Letterbox, error) {
+	src, err := loadImage(path)
+	if err != nil {
+		return nil, Letterbox{}, err
+	}
+	sb := src.Bounds()
+	lb := Letterbox{SourceW: sb.Dx(), SourceH: sb.Dy(), ModelW: imgsz, ModelH: imgsz}
+	lb.Gain = min(float64(imgsz)/float64(lb.SourceW), float64(imgsz)/float64(lb.SourceH))
+	nw, nh := round(float64(lb.SourceW)*lb.Gain), round(float64(lb.SourceH)*lb.Gain)
+	lb.PadX = float64(imgsz-nw) / 2
+	lb.PadY = float64(imgsz-nh) / 2
+
+	model := image.NewRGBA(image.Rect(0, 0, imgsz, imgsz))
+	fillGray(model, 114)
+	draw.ApproxBiLinear.Scale(model, image.Rect(int(lb.PadX), int(lb.PadY), int(lb.PadX)+nw, int(lb.PadY)+nh),
+		src, sb, draw.Over, nil)
+	t, err := chwTensor(model, imgsz, imgsz)
+	return t, lb, err
+}
+
 // LoadImageStretch decodes an image and stretches it to exactly w×h like
 // darknet's detector test (resize_image, no letterbox), returning the
 // [1,3,H,W] RGB/255 CHW input.

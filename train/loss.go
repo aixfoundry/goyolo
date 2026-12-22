@@ -120,6 +120,7 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 	regMax := l.regMax
 
 	grid, pix, strides := makeAnchors(shapes, l.strides)
+	imgsz := shapes[0][0] * l.strides[0]
 
 	distri := txx(box).bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		return t.Transpose(1, 2)
@@ -195,7 +196,7 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 			dst[0], dst[1], dst[2], dst[3] = src[0]*s, src[1]*s, src[2]*s, src[3]*s
 		}
 	}
-	asn := runAssign(batches, sig.t.Data(), pdPix, pix, strides, A, l.nc, l.topk, l.topk2)
+	asn := runAssign(batches, sig.t.Data(), pdPix, pix, strides, A, l.nc, l.topk, l.topk2, imgsz)
 	P := len(asn.fgIdx)
 	s := float32(0)
 	for _, v := range asn.tgtScores {
@@ -299,7 +300,7 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 			}
 			scale := make([]float32, P)
 			for i := range P {
-				scale[i] = strides[int(asn.fgIdx[i])%A] / 640
+				scale[i] = strides[int(asn.fgIdx[i])%A] / float32(imgsz)
 			}
 			scaleT, err := gotorch.TensorFrom(scale, []int{P, 1})
 			if err != nil {

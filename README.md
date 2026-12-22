@@ -32,8 +32,11 @@ v26/             # YOLO26 n/s/m/l/x（v11 拓扑 + SPPF 变体 + attn-C3k2 P5 + 
                  # reg_max=1 直接回归）装配 + 权重加载
 cmd/yolo/        # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
-train/           # 训练栈：v8 系检测损失（TaskAlignedAssigner + BCE/CIoU/DFL，
-                 # gotorch autograd 可微）+ EnableGrad + 共享训练门禁 runner
+cmd/train/       # 训练 CLI：goyolo-train -model v8n -data <yolo 格式> -epochs 50
+                 #（v3u/v5nu/v8n/s/m/v9t 单头 + v10n/v26n E2E 双头；flip 增强、
+                 # warmup+线性 lr、SGD momentum、checkpoint 续训）
+train/           # 训练栈：v8 系检测损失（TaskAlignedAssigner + BCE/CIoU/DFL/L1，
+                 # gotorch autograd 可微）+ YOLO 格式数据集 + Trainer + 共享门禁 runner
 docs/            # 算法图解：每个版本的架构动图（SVG/SMIL），见 docs/README.md
 tools/           # fetch_weights.sh（从 HF 拉取全部权重）、export_weights.py、
                  # eval_map.py、make_v1+v2_weights.py、export_v1+v2+v4+v6+v7_golden.py、
@@ -158,6 +161,9 @@ go test ./...
   与参考实现（ultralytics 预测框：分数 ≤0.02、框 ≤5px；v1/v2/v4 与 darknet 二进制
   按类别 + 中心距配对）必须逐框对上，无漏检、无多检。
 - `TestPostProcessNMS` / `TestIou`：NMS/IoU 单元测试。
+- **训练管线**（`TestFitSmoke`）：合成数据集 → YOLO 格式加载 → 方形 letterbox →
+  flip 增强 → TAL loss → SGD（momentum/weight decay）→ checkpoint 续训，
+  单批过拟合验证 loss 7.9→2.0。
 - **训练 parity**（v3u / v5nu / v8n / v9t / v10n / v11n / v12n / v26n，`train.RunGate`/`RunGateE2E` 共享 runner）：官方权重、
   2×640 合成批、v8DetectionLoss（TaskAlignedAssigner + BCE/CIoU/DFL）train 模式
   多步 SGD 与 PyTorch 对比——step-0 全部梯度（逐张量 L2 范数 rtol 2e-2 + 绝对

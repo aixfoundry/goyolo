@@ -15,12 +15,17 @@ import (
 	"github.com/aixfoundry/goyolo"
 )
 
-// GateModel is the model surface the shared training gate needs (any version
-// package's Model: v8/v11/v12-lineage heads share the v8DetectionLoss).
-type GateModel interface {
+// Trainable is the model surface the trainer needs (any version's Model).
+type Trainable interface {
 	Parameters() iter.Seq2[string, *gotorch.Tensor[float32]]
 	Buffers() iter.Seq2[string, *gotorch.Tensor[float32]]
 	Train(mode bool)
+}
+
+// GateModel is the model surface the shared training gate needs (any version
+// package's Model: v8/v11/v12-lineage heads share the v8DetectionLoss).
+type GateModel interface {
+	Trainable
 	ForwardTrain(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], [][2]int, error)
 }
 
