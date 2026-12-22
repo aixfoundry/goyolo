@@ -1,52 +1,83 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
-  <defs><marker id="ar" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#4d7c0f"/></marker></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#365314"/></marker>
+  </defs>
   <rect width="960" height="540" fill="#f7fee7"/>
-  <text x="30" y="40" font-size="23" font-weight="bold" fill="#365314">YOLOv5u · C3 + SPPF + PAN + anchor-free 解耦头</text>
-  <text x="30" y="64" font-size="12.5" fill="#57534e">goyolo/v5 = yolov5nu：CSP 主干（C3 块）+ SPPF + PAN；</text>
-  <text x="30" y="82" font-size="12.5" fill="#57534e">头部与 v8 完全一致——anchor-free 解耦 + DFL。</text>
-  <rect x="30" y="96" width="152" height="62" rx="8" fill="#d9f99d" stroke="#4d7c0f" stroke-width="1.5"/>
-  <text x="106.0" y="132.9" font-size="11" text-anchor="middle" fill="#365314">输入 640×640</text>
-  <rect x="216" y="96" width="152" height="62" rx="8" fill="#d9f99d" stroke="#4d7c0f" stroke-width="1.5"/>
-  <text x="292.0" y="125.4" font-size="11" text-anchor="middle" fill="#365314">CSP 主干</text>
-  <text x="292.0" y="140.4" font-size="11" text-anchor="middle" fill="#365314">C3 块堆叠</text>
-  <rect x="402" y="96" width="152" height="62" rx="8" fill="#d9f99d" stroke="#4d7c0f" stroke-width="1.5"/>
-  <text x="478.0" y="117.9" font-size="11" text-anchor="middle" fill="#365314">SPPF</text>
-  <text x="478.0" y="132.9" font-size="11" text-anchor="middle" fill="#365314">串行 5×5 ×3</text>
-  <text x="478.0" y="147.9" font-size="11" text-anchor="middle" fill="#365314">等价 5/9/13</text>
-  <rect x="588" y="96" width="152" height="62" rx="8" fill="#d9f99d" stroke="#4d7c0f" stroke-width="1.5"/>
-  <text x="664.0" y="117.9" font-size="11" text-anchor="middle" fill="#365314">PAN</text>
-  <text x="664.0" y="132.9" font-size="11" text-anchor="middle" fill="#365314">双向拼接</text>
-  <text x="664.0" y="147.9" font-size="11" text-anchor="middle" fill="#365314">C3 融合</text>
-  <rect x="774" y="96" width="152" height="62" rx="8" fill="#d9f99d" stroke="#4d7c0f" stroke-width="1.5"/>
-  <text x="850.0" y="117.9" font-size="11" text-anchor="middle" fill="#365314">解耦头 + DFL</text>
-  <text x="850.0" y="132.9" font-size="11" text-anchor="middle" fill="#365314">每格 1 预测</text>
-  <text x="850.0" y="147.9" font-size="11" text-anchor="middle" fill="#365314">→ NMS</text>
-  <line x1="184" y1="127.0" x2="212" y2="127.0" stroke="#4d7c0f" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="370" y1="127.0" x2="398" y2="127.0" stroke="#4d7c0f" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="556" y1="127.0" x2="584" y2="127.0" stroke="#4d7c0f" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="742" y1="127.0" x2="770" y2="127.0" stroke="#4d7c0f" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <rect x="30" y="180" width="440" height="111" rx="8" fill="#ecfccb" fill-opacity="0.55" stroke="#4d7c0f" stroke-width="1.2"/>
-  <text x="44" y="204" font-size="13" font-weight="bold" fill="#365314">C3 块</text>
-  <text x="44" y="226" font-size="12" fill="#374151">CSP Bottleneck with 3 convolutions 的最小实现</text>
-  <text x="44" y="245" font-size="12" fill="#374151">一路 1×1 过 Bottleneck，一路直连，拼接后 1×1 融合</text>
-  <text x="44" y="264" font-size="12" fill="#374151">梯度流短、精度高；主干每个阶段一个 C3</text>
-  <rect x="520" y="180" width="440" height="130" rx="8" fill="#ecfccb" fill-opacity="0.55" stroke="#4d7c0f" stroke-width="1.2"/>
-  <text x="534" y="204" font-size="13" font-weight="bold" fill="#365314">SPPF：串行复用的 SPP</text>
-  <text x="534" y="226" font-size="12" fill="#374151">三个 5×5 maxpool 串联：5 → 9 → 13 感受野</text>
-  <text x="534" y="245" font-size="12" fill="#374151">（两次 5×5 等效 9×9，三次等效 13×13）</text>
-  <text x="534" y="264" font-size="12" fill="#374151">与 SPP 并行三池化结果等价，但计算量更小</text>
-  <text x="534" y="283" font-size="12" fill="#374151">Concat(原特征, p1, p2, p3) 通道 ×4</text>
-  <rect x="30" y="324" width="440" height="92" rx="8" fill="#ecfccb" fill-opacity="0.55" stroke="#4d7c0f" stroke-width="1.2"/>
-  <text x="44" y="348" font-size="13" font-weight="bold" fill="#365314">PAN + 头</text>
-  <text x="44" y="370" font-size="12" fill="#374151">自顶向下（上采样拼接）+ 自底向下（下采样拼接）各一次</text>
-  <text x="44" y="389" font-size="12" fill="#374151">80×80/40×40/20×20 三尺度 → 解耦头 + DFL → NMS</text>
-  <text x="30" y="524" font-size="12" fill="#57534e">goyolo/v5：yolov5nu.safetensors 表驱动装配；mAP parity 0.585 vs ultralytics 0.582</text>
+  <text x="30" y="42" font-size="24" fill="#1a2e05" font-weight="bold">YOLOv5u · C3 + SPPF + PAN + anchor-free 解耦头</text>
+  <text x="30" y="66" font-size="13" fill="#475569">goyolo/v5 = yolov5nu：CSP 主干（C3 块）+ SPPF + PAN；头部与 v8 相同——anchor-free 解耦 + DFL</text>
+
+  <!-- C3 -->
+  <text x="30" y="98" font-size="14" fill="#1a2e05" font-weight="bold">C3 块（CSP Bottleneck with 3 convolutions）</text>
+  <g transform="translate(40,112)">
+    <rect width="110" height="60" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="55" y="34" font-size="12" text-anchor="middle" fill="#365314">输入</text>
+    <rect x="145" y="4" width="95" height="24" rx="4" fill="#ecfccb" stroke="#65a30d"/>
+    <text x="192" y="21" font-size="11" text-anchor="middle" fill="#365314">1×1 分支</text>
+    <rect x="145" y="34" width="95" height="24" rx="4" fill="#ecfccb" stroke="#65a30d"/>
+    <text x="192" y="51" font-size="11" text-anchor="middle" fill="#365314">Bottleneck ×n</text>
+    <rect x="275" width="110" height="60" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="330" y="34" font-size="12" text-anchor="middle" fill="#365314">Concat + 1×1</text>
+    <g stroke="#365314" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M112,16 H141 M112,46 H141 M242,16 H271 M242,46 H271"/>
+    </g>
+    <circle r="4" fill="#365314"><animateMotion dur="2s" repeatCount="indefinite" path="M116,16 H138 M245,16 H268"/></circle>
+    <circle r="4" fill="#365314"><animateMotion dur="2s" begin="0.8s" repeatCount="indefinite" path="M116,46 H138 M245,46 H268"/></circle>
+    <text x="400" y="24" font-size="12" fill="#475569">C3 = CSP 思想的最小实现：</text>
+    <text x="400" y="44" font-size="12" fill="#475569">一路过 Bottleneck，一路直连，</text>
+    <text x="400" y="64" font-size="12" fill="#475569">拼接后融合——梯度流短、精度高</text>
+  </g>
+
+  <!-- SPPF vs SPP -->
+  <text x="30" y="215" font-size="14" fill="#1a2e05" font-weight="bold">SPPF：把 SPP 的三个并行池化改成串行复用（结果等价、计算更快）</text>
+  <g transform="translate(40,230)">
+    <rect width="110" height="40" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="55" y="25" font-size="12" text-anchor="middle" fill="#365314">特征输入</text>
+    <g transform="translate(140,0)">
+      <rect width="90" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="45" y="25" font-size="12" text-anchor="middle" fill="#365314">maxpool 5×5</text>
+      <rect x="100" width="90" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="145" y="25" font-size="12" text-anchor="middle" fill="#365314">maxpool 5×5</text>
+      <rect x="200" width="90" height="40" rx="6" fill="#ecfccb" stroke="#65a30d"/><text x="245" y="25" font-size="12" text-anchor="middle" fill="#365314">maxpool 5×5</text>
+    </g>
+    <g stroke="#365314" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M112,20 H136 M232,20 H236 M332,20 H336"/>
+    </g>
+    <path d="M232,32 H250 M332,32 H350" stroke="#7c3aed" stroke-width="2" fill="none" stroke-dasharray="4 3"/>
+    <rect x="370" width="140" height="40" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="440" y="18" font-size="12" text-anchor="middle" fill="#365314">Concat 全部拼接</text>
+    <text x="440" y="34" font-size="11" text-anchor="middle" fill="#365314">通道 ×4</text>
+    <path d="M340,34 H366" stroke="#7c3aed" stroke-width="2" marker-end="url(#a)"/>
+    <circle r="4" fill="#365314"><animateMotion dur="2.2s" repeatCount="indefinite" path="M116,20 H232 M268,20 H328 M368,20 H366"/></circle>
+    <circle r="4" fill="#7c3aed"><animateMotion dur="2.2s" begin="0.5s" repeatCount="indefinite" path="M236,34 H246 M336,34 H346 M354,34 H366"/></circle>
+    <text x="540" y="16" font-size="12" fill="#475569">三个串行 5×5 池化 ≈ 一次 5/9/13 感受野</text>
+    <text x="540" y="36" font-size="12" fill="#475569">（5×5 叠加两次等效 9×9，三次等效 13×13）</text>
+  </g>
+
+  <!-- PAN -->
+  <text x="30" y="315" font-size="14" fill="#1a2e05" font-weight="bold">Neck：PAN——自顶向下再自底向上（两方向各一次上/下采样拼接）</text>
+  <g transform="translate(40,330)">
+    <rect width="140" height="30" rx="6" fill="#fecaca" stroke="#dc2626"/><text x="70" y="20" font-size="11" text-anchor="middle" fill="#7f1d1d">P5 20×20 ↑</text>
+    <rect x="170" width="140" height="30" rx="6" fill="#fed7aa" stroke="#ea580c"/><text x="240" y="20" font-size="11" text-anchor="middle" fill="#7c2d12">+P4 40×40→C3</text>
+    <rect x="340" width="140" height="30" rx="6" fill="#d9f99d" stroke="#65a30d"/><text x="410" y="20" font-size="11" text-anchor="middle" fill="#365314">+P3 80×80→C3</text>
+    <path d="M142,15 L166,15 M312,15 L336,15" stroke="#365314" stroke-width="2" marker-end="url(#a)"/>
+    <rect x="340" y="45" width="140" height="30" rx="6" fill="#e9d5ff" stroke="#7c3aed"/><text x="410" y="65" font-size="11" text-anchor="middle" fill="#4c1d95">↓ +P4′→C3</text>
+    <rect x="170" y="45" width="140" height="30" rx="6" fill="#e9d5ff" stroke="#7c3aed"/><text x="240" y="65" font-size="11" text-anchor="middle" fill="#4c1d95">↓ +P5′→C3</text>
+    <path d="M410,77 H410 V45" stroke="#7c3aed" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <path d="M340,60 H314 M170,60 H144" stroke="#7c3aed" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <text x="510" y="55" font-size="12" fill="#475569">出三个尺度的检测特征：</text>
+    <text x="510" y="75" font-size="12" fill="#475569">80×80 / 40×40 / 20×20</text>
+  </g>
+
+  <!-- head -->
+  <text x="30" y="430" font-size="14" fill="#1a2e05" font-weight="bold">Head：anchor-free 解耦 + DFL（与 v8 完全一致）</text>
+  <g transform="translate(40,445)">
+    <rect width="120" height="34" rx="6" fill="#bae6fd" stroke="#0284c7"/><text x="60" y="22" font-size="11" text-anchor="middle" fill="#075985">特征每格 1 点</text>
+    <rect x="155" width="130" height="34" rx="6" fill="#d9f99d" stroke="#65a30d"/><text x="220" y="22" font-size="11" text-anchor="middle" fill="#365314">cv2 → 4×16 DFL 通道</text>
+    <rect x="155" y="42" width="130" height="34" rx="6" fill="#fbcfe8" stroke="#db2777"/><text x="220" y="64" font-size="11" text-anchor="middle" fill="#831843">cv3 → nc 类分数</text>
+    <g stroke="#365314" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M122,17 L151,17 M122,25 L151,55"/>
+    </g>
+    <text x="310" y="22" font-size="12" fill="#475569">DFL 期望得到框边；Sigmoid 类分数；</text>
+    <text x="310" y="42" font-size="12" fill="#475569">三个尺度拼平 → NMS。与 v8 共用同一</text>
+    <text x="310" y="62" font-size="12" fill="#475569">块库与解码器（goyolo 根包）</text>
+  </g>
+  <text x="30" y="530" font-size="12" fill="#475569">goyolo/v5：yolov5nu.safetensors 表驱动装配；golden parity + mAP parity 0.585 vs ultralytics 0.582</text>
 </svg>

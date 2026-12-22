@@ -1,53 +1,103 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
-  <defs><marker id="ar" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#9a3412"/></marker></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#7c2d12"/></marker>
+    <marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1d4ed8"/></marker>
+  </defs>
   <rect width="960" height="540" fill="#fff7ed"/>
-  <text x="30" y="40" font-size="23" font-weight="bold" fill="#7c2d12">YOLOv3u · darknet-53 + FPN 三尺度 + anchor-free DFL 头</text>
-  <text x="30" y="64" font-size="12.5" fill="#57534e">goyolo/v3 为 ultralytics yolov3u 变体：残差主干（darknet-53）+ 自顶向下 FPN，</text>
-  <text x="30" y="82" font-size="12.5" fill="#57534e">头部换成与 v8 相同的 anchor-free 解耦头（DFL）——v1/v2 之后的范式转换。</text>
-  <rect x="30" y="96" width="152" height="62" rx="8" fill="#fed7aa" stroke="#9a3412" stroke-width="1.5"/>
-  <text x="106.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">输入 640×640</text>
-  <rect x="216" y="96" width="152" height="62" rx="8" fill="#fed7aa" stroke="#9a3412" stroke-width="1.5"/>
-  <text x="292.0" y="117.9" font-size="11" text-anchor="middle" fill="#7c2d12">darknet-53</text>
-  <text x="292.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">Res 残差主干</text>
-  <text x="292.0" y="147.9" font-size="11" text-anchor="middle" fill="#7c2d12">C3 增强 P4/P5</text>
-  <rect x="402" y="96" width="152" height="62" rx="8" fill="#fed7aa" stroke="#9a3412" stroke-width="1.5"/>
-  <text x="478.0" y="117.9" font-size="11" text-anchor="middle" fill="#7c2d12">FPN</text>
-  <text x="478.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">上采样 + 拼接</text>
-  <text x="478.0" y="147.9" font-size="11" text-anchor="middle" fill="#7c2d12">自顶向下</text>
-  <rect x="588" y="96" width="152" height="62" rx="8" fill="#fed7aa" stroke="#9a3412" stroke-width="1.5"/>
-  <text x="664.0" y="117.9" font-size="11" text-anchor="middle" fill="#7c2d12">解耦头</text>
-  <text x="664.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">cv2 回归支</text>
-  <text x="664.0" y="147.9" font-size="11" text-anchor="middle" fill="#7c2d12">cv3 分类支</text>
-  <rect x="774" y="96" width="152" height="62" rx="8" fill="#fed7aa" stroke="#9a3412" stroke-width="1.5"/>
-  <text x="850.0" y="117.9" font-size="11" text-anchor="middle" fill="#7c2d12">DFL 解码</text>
-  <text x="850.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">3 尺度拼平</text>
-  <text x="850.0" y="147.9" font-size="11" text-anchor="middle" fill="#7c2d12">→ NMS</text>
-  <line x1="184" y1="127.0" x2="212" y2="127.0" stroke="#9a3412" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="370" y1="127.0" x2="398" y2="127.0" stroke="#9a3412" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="556" y1="127.0" x2="584" y2="127.0" stroke="#9a3412" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="742" y1="127.0" x2="770" y2="127.0" stroke="#9a3412" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <rect x="30" y="180" width="440" height="111" rx="8" fill="#ffedd5" fill-opacity="0.55" stroke="#9a3412" stroke-width="1.2"/>
-  <text x="44" y="204" font-size="13" font-weight="bold" fill="#7c2d12">darknet-53 主干</text>
-  <text x="44" y="226" font-size="12" fill="#374151">53 层卷积，每个阶段带残差连接 y = x + Conv×2(x)</text>
-  <text x="44" y="245" font-size="12" fill="#374151">跨层直连让很深的网络也可训练</text>
-  <text x="44" y="264" font-size="12" fill="#374151">P3/P4/P5 三个尺度的特征被 FPN 复用</text>
-  <rect x="520" y="180" width="440" height="111" rx="8" fill="#ffedd5" fill-opacity="0.55" stroke="#9a3412" stroke-width="1.2"/>
-  <text x="534" y="204" font-size="13" font-weight="bold" fill="#7c2d12">FPN 自顶向下</text>
-  <text x="534" y="226" font-size="12" fill="#374151">P5 20×20 上采样 ×2 与 P4 40×40 拼接 → C3 → P4′</text>
-  <text x="534" y="245" font-size="12" fill="#374151">P4′ 再上采样与 P3 80×80 拼接 → P3′</text>
-  <text x="534" y="264" font-size="12" fill="#374151">深层语义下传：小目标也拿到强特征</text>
-  <rect x="30" y="305" width="440" height="111" rx="8" fill="#ffedd5" fill-opacity="0.55" stroke="#9a3412" stroke-width="1.2"/>
-  <text x="44" y="329" font-size="13" font-weight="bold" fill="#7c2d12">anchor-free 头 + DFL</text>
-  <text x="44" y="351" font-size="12" fill="#374151">每格每点 1 个预测（无锚框），分类回归各走各的卷积</text>
-  <text x="44" y="370" font-size="12" fill="#374151">每条框边输出 16 个 bin 的分布，softmax 后求期望</text>
-  <text x="44" y="389" font-size="12" fill="#374151">→ 亚像素精度的边框回归；三尺度拼平后 NMS</text>
-  <text x="30" y="524" font-size="12" fill="#57534e">goyolo/v3：darknet-53 表驱动装配，加载导出的 yolov3u.safetensors；mAP parity 0.713 vs ultralytics 0.724</text>
+  <text x="30" y="42" font-size="24" fill="#7c2d12" font-weight="bold">YOLOv3u · darknet-53 + FPN 三尺度 + anchor-free DFL 头</text>
+  <text x="30" y="66" font-size="13" fill="#57534e">goyolo/v3 是 ultralytics 的 yolov3u 变体：残差主干（darknet-53）+ 自顶向下 FPN，头换成 v8 式 anchor-free 解耦头（DFL）</text>
+
+  <!-- 主干 -->
+  <text x="30" y="95" font-size="14" fill="#7c2d12" font-weight="bold">Backbone：darknet-53（53 层卷积，残差连接）</text>
+  <rect x="30" y="105" width="90" height="60" rx="6" fill="#fde68a" stroke="#d97706"/>
+  <text x="75" y="132" font-size="12" text-anchor="middle" fill="#78350f">640×640</text>
+  <text x="75" y="150" font-size="11" text-anchor="middle" fill="#78350f">Conv ×2</text>
+  <rect x="135" y="105" width="110" height="60" rx="6" fill="#bae6fd" stroke="#0284c7"/>
+  <text x="190" y="130" font-size="12" text-anchor="middle" fill="#075985">Res ×1</text>
+  <text x="190" y="148" font-size="11" text-anchor="middle" fill="#075985">256, P3 预备</text>
+  <rect x="260" y="105" width="110" height="60" rx="6" fill="#bae6fd" stroke="#0284c7"/>
+  <text x="315" y="130" font-size="12" text-anchor="middle" fill="#075985">Res ×2/×8</text>
+  <text x="315" y="148" font-size="11" text-anchor="middle" fill="#075985">512 / 1024</text>
+  <rect x="385" y="105" width="120" height="60" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+  <text x="445" y="130" font-size="12" text-anchor="middle" fill="#365314">C3 ×3/×3</text>
+  <text x="445" y="148" font-size="11" text-anchor="middle" fill="#365314">P4 / P5 增强</text>
+  <g stroke="#7c2d12" stroke-width="2" marker-end="url(#a)">
+    <line x1="120" y1="135" x2="132" y2="135"/><line x1="245" y1="135" x2="257" y2="135"/>
+    <line x1="370" y1="135" x2="382" y2="135"/>
+  </g>
+  <circle r="5" fill="#7c2d12">
+    <animateMotion dur="2.5s" repeatCount="indefinite" path="M125,135 H250 M370,135 H382"/>
+  </circle>
+  <text x="530" y="128" font-size="12" fill="#57534e">残差块：y = x + Conv×2(x)，</text>
+  <text x="530" y="148" font-size="12" fill="#57534e">跨层直连让深网络可训练</text>
+
+  <!-- FPN -->
+  <text x="30" y="205" font-size="14" fill="#7c2d12" font-weight="bold">Neck：FPN 自顶向下融合（上采样 + 拼接）</text>
+  <g transform="translate(30,220)">
+    <rect x="40" y="0" width="120" height="46" rx="6" fill="#fecaca" stroke="#dc2626"/>
+    <text x="100" y="20" font-size="12" text-anchor="middle" fill="#7f1d1d">P5 20×20×1024</text>
+    <text x="100" y="38" font-size="11" text-anchor="middle" fill="#7f1d1d">上采样 ×2</text>
+    <rect x="200" y="40" width="120" height="46" rx="6" fill="#fed7aa" stroke="#ea580c"/>
+    <text x="260" y="60" font-size="12" text-anchor="middle" fill="#7c2d12">拼接 P4 40×40</text>
+    <text x="260" y="78" font-size="11" text-anchor="middle" fill="#7c2d12">C3 → P4′</text>
+    <rect x="360" y="80" width="120" height="46" rx="6" fill="#fed7aa" stroke="#ea580c"/>
+    <text x="420" y="100" font-size="12" text-anchor="middle" fill="#7c2d12">拼接 P3 80×80</text>
+    <text x="420" y="118" font-size="11" text-anchor="middle" fill="#7c2d12">C3 → P3′</text>
+    <g stroke="#1d4ed8" stroke-width="2" fill="none" marker-end="url(#b)">
+      <path d="M160,46 L195,62"/>
+      <path d="M320,86 L355,102"/>
+    </g>
+    <circle r="4" fill="#1d4ed8">
+      <animateMotion dur="2s" repeatCount="indefinite" path="M162,48 L192,60"/>
+    </circle>
+    <circle r="4" fill="#1d4ed8">
+      <animateMotion dur="2s" begin="1s" repeatCount="indefinite" path="M322,88 L352,100"/>
+    </circle>
+    <text x="440" y="66" font-size="12" fill="#57534e">深层语义向下传：</text>
+    <text x="440" y="86" font-size="12" fill="#57534e">小目标拿到强特征</text>
+    <text x="440" y="106" font-size="12" fill="#57534e">三个尺度各自独立出检测</text>
+  </g>
+
+  <!-- anchor-free 头 + DFL -->
+  <text x="30" y="360" font-size="14" fill="#7c2d12" font-weight="bold">Head：anchor-free 解耦头 + DFL（v8 式）</text>
+  <g transform="translate(30,375)">
+    <rect width="130" height="52" rx="6" fill="#bae6fd" stroke="#0284c7"/>
+    <text x="65" y="22" font-size="12" text-anchor="middle" fill="#075985">特征 F（每格 1 点）</text>
+    <text x="65" y="40" font-size="11" text-anchor="middle" fill="#075985">无锚框，格点即锚</text>
+    <rect x="170" width="150" height="52" rx="6" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="245" y="22" font-size="12" text-anchor="middle" fill="#365314">回归支路 cv2</text>
+    <text x="245" y="40" font-size="11" text-anchor="middle" fill="#365314">4×reg_max=64 通道</text>
+    <rect x="170" y="62" width="150" height="52" rx="6" fill="#fbcfe8" stroke="#db2777"/>
+    <text x="245" y="84" font-size="12" text-anchor="middle" fill="#831843">分类支路 cv3</text>
+    <text x="245" y="102" font-size="11" text-anchor="middle" fill="#831843">nc 通道 Sigmoid</text>
+    <g stroke="#7c2d12" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M132,22 L166,22"/>
+      <path d="M132,30 L166,84"/>
+    </g>
+    <g transform="translate(350,0)">
+      <text font-size="12" fill="#1c1917" font-weight="bold">DFL：框边 = 离散分布的期望</text>
+      <g transform="translate(0,20)">
+        <rect x="0" y="18" width="16" height="26" fill="#93c5fd"/>
+        <rect x="20" y="10" width="16" height="34" fill="#60a5fa"><animate attributeName="height" values="34;38;34" dur="1.5s" repeatCount="indefinite"/></rect>
+        <rect x="40" y="26" width="16" height="18" fill="#93c5fd"/>
+        <rect x="60" y="34" width="16" height="10" fill="#93c5fd"/>
+        <text x="4" y="58" font-size="9" fill="#1e3a8a">bin0</text><text x="24" y="58" font-size="9" fill="#1e3a8a">bin1</text>
+        <text x="44" y="58" font-size="9" fill="#1e3a8a">bin2</text><text x="64" y="58" font-size="9" fill="#1e3a8a">bin3</text>
+        <text x="90" y="24" font-size="12" fill="#57534e">softmax 概率 × bin 位移求和</text>
+        <text x="90" y="44" font-size="12" fill="#57534e">→ 亚像素精度的边框回归</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- 三尺度输出 -->
+  <g transform="translate(30,500)">
+    <rect width="170" height="28" rx="4" fill="#fecaca" stroke="#dc2626"/>
+    <text x="85" y="19" font-size="12" text-anchor="middle" fill="#7f1d1d">P5 20×20 大目标</text>
+    <rect x="185" width="170" height="28" rx="4" fill="#fed7aa" stroke="#ea580c"/>
+    <text x="270" y="19" font-size="12" text-anchor="middle" fill="#7c2d12">P4 40×40 中目标</text>
+    <rect x="370" width="170" height="28" rx="4" fill="#d9f99d" stroke="#65a30d"/>
+    <text x="455" y="19" font-size="12" text-anchor="middle" fill="#365314">P3 80×80 小目标</text>
+    <text x="560" y="19" font-size="12" fill="#57534e">每点 1 个预测（无锚框）→ 拼平 → NMS</text>
+  </g>
+  <text x="30" y="530" font-size="12" fill="#57534e">goyolo/v3：darknet-53 表驱动装配，直接加载导出的 yolov3u.safetensors；COCO mAP parity 0.71 vs ultralytics 0.72</text>
 </svg>

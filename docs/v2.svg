@@ -1,49 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
-  <defs><marker id="ar" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#0f766e"/></marker></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#0f766e"/></marker>
+  </defs>
   <rect width="960" height="540" fill="#f0fdfa"/>
-  <text x="30" y="40" font-size="23" font-weight="bold" fill="#134e4a">YOLOv2 · 锚框与细粒度特征（2017）</text>
-  <text x="30" y="64" font-size="12.5" fill="#57534e">darknet-19 全卷积 → 13×13 网格；k-means 聚类锚框替代手工先验。</text>
-  <text x="30" y="82" font-size="12.5" fill="#57534e">[reorg] passthrough 把 26×26 细粒度特征交错成通道引回深层。</text>
-  <rect x="30" y="96" width="152" height="62" rx="8" fill="#99f6e4" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="106.0" y="125.4" font-size="11" text-anchor="middle" fill="#134e4a">输入 416×416</text>
-  <text x="106.0" y="140.4" font-size="11" text-anchor="middle" fill="#134e4a">多尺度训练</text>
-  <rect x="216" y="96" width="152" height="62" rx="8" fill="#99f6e4" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="292.0" y="117.9" font-size="11" text-anchor="middle" fill="#134e4a">darknet-19</text>
-  <text x="292.0" y="132.9" font-size="11" text-anchor="middle" fill="#134e4a">3×3 + 1×1 卷积</text>
-  <text x="292.0" y="147.9" font-size="11" text-anchor="middle" fill="#134e4a">13×13×1024</text>
-  <rect x="402" y="96" width="152" height="62" rx="8" fill="#99f6e4" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="478.0" y="117.9" font-size="11" text-anchor="middle" fill="#134e4a">[reorg]</text>
-  <text x="478.0" y="132.9" font-size="11" text-anchor="middle" fill="#134e4a">26×26 → 13×13</text>
-  <text x="478.0" y="147.9" font-size="11" text-anchor="middle" fill="#134e4a">通道 ×4 拼接</text>
-  <rect x="588" y="96" width="152" height="62" rx="8" fill="#99f6e4" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="664.0" y="125.4" font-size="11" text-anchor="middle" fill="#134e4a">3×3 conv 头</text>
-  <text x="664.0" y="140.4" font-size="11" text-anchor="middle" fill="#134e4a">13×13×125</text>
-  <rect x="774" y="96" width="152" height="62" rx="8" fill="#99f6e4" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="850.0" y="125.4" font-size="11" text-anchor="middle" fill="#134e4a">[region]</text>
-  <text x="850.0" y="140.4" font-size="11" text-anchor="middle" fill="#134e4a">5 锚框解码</text>
-  <line x1="184" y1="127.0" x2="212" y2="127.0" stroke="#0f766e" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="370" y1="127.0" x2="398" y2="127.0" stroke="#0f766e" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="556" y1="127.0" x2="584" y2="127.0" stroke="#0f766e" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="742" y1="127.0" x2="770" y2="127.0" stroke="#0f766e" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <rect x="30" y="180" width="440" height="130" rx="8" fill="#ccfbf1" fill-opacity="0.55" stroke="#0f766e" stroke-width="1.2"/>
-  <text x="44" y="204" font-size="13" font-weight="bold" fill="#134e4a">k-means 锚框</text>
-  <text x="44" y="226" font-size="12" fill="#374151">训练前对全部 GT 框聚类（k=5），距离取 1−IoU</text>
-  <text x="44" y="245" font-size="12" fill="#374151">锚框形状贴合数据 → 网络更容易学到好框</text>
-  <text x="44" y="264" font-size="12" fill="#374151">每格 5 个锚框，网络只回归偏移量</text>
-  <text x="44" y="283" font-size="12" fill="#374151">中心：Sigmoid(tx) 约束在格内；宽高：e^tw × 锚框</text>
-  <rect x="520" y="180" width="440" height="130" rx="8" fill="#ccfbf1" fill-opacity="0.55" stroke="#0f766e" stroke-width="1.2"/>
-  <text x="534" y="204" font-size="13" font-weight="bold" fill="#134e4a">[reorg] passthrough</text>
-  <text x="534" y="226" font-size="12" fill="#374151">26×26×64 浅层特征按 2×2 重排成 13×13×256</text>
-  <text x="534" y="245" font-size="12" fill="#374151">与主干 13×13 特征 concat → 联合卷积</text>
-  <text x="534" y="264" font-size="12" fill="#374151">小目标的定位信息来自浅层高分辨率特征</text>
-  <text x="534" y="283" font-size="12" fill="#374151">其它：BN、高分辨率微调、wordtree（VOC 版 20 类）</text>
-  <text x="30" y="524" font-size="12" fill="#57534e">goyolo/v2：darknet-19 + [reorg] + [region] 直接加载 darknet .weights（VOC）；region 解码 → per-class NMS</text>
+  <text x="30" y="42" font-size="24" fill="#134e4a" font-weight="bold">YOLOv2 · 引入锚框与高分辨率特征（2017）</text>
+  <text x="30" y="66" font-size="13" fill="#475569">darknet-19 全卷积 → 13×13 网格；k-means 聚类锚框；[reorg] passthrough 引回 26×26 细粒度特征；objectness 用 Sigmoid</text>
+
+  <rect x="30" y="88" width="130" height="76" rx="8" fill="#fde68a" stroke="#d97706"/>
+  <text x="95" y="120" font-size="13" text-anchor="middle" fill="#78350f">输入 416×416</text>
+  <text x="95" y="140" font-size="11" text-anchor="middle" fill="#78350f">多尺度训练</text>
+
+  <rect x="195" y="88" width="190" height="76" rx="8" fill="#bae6fd" stroke="#0284c7"/>
+  <text x="290" y="112" font-size="13" text-anchor="middle" fill="#075985">darknet-19（22 层）</text>
+  <text x="290" y="132" font-size="11" text-anchor="middle" fill="#075985">3×3 卷积 + 1×1 降维</text>
+  <text x="290" y="148" font-size="11" text-anchor="middle" fill="#075985"> BN 后接 LeakyReLU → 13×13×1024</text>
+
+  <rect x="420" y="88" width="210" height="76" rx="8" fill="#c7d2fe" stroke="#4f46e5"/>
+  <text x="525" y="112" font-size="13" text-anchor="middle" fill="#312e81">[reorg] passthrough</text>
+  <text x="525" y="132" font-size="11" text-anchor="middle" fill="#312e81">26×26 特征按 2×2 重排</text>
+  <text x="525" y="148" font-size="11" text-anchor="middle" fill="#312e81">→ 13×13×256 与主干拼接</text>
+
+  <rect x="665" y="88" width="130" height="76" rx="8" fill="#fecaca" stroke="#dc2626"/>
+  <text x="730" y="118" font-size="13" text-anchor="middle" fill="#7f1d1d">3×3 conv 头</text>
+  <text x="730" y="140" font-size="11" text-anchor="middle" fill="#7f1d1d">13×13×125</text>
+
+  <rect x="830" y="88" width="100" height="76" rx="8" fill="#e9d5ff" stroke="#7c3aed"/>
+  <text x="880" y="118" font-size="13" text-anchor="middle" fill="#4c1d95">[region]</text>
+  <text x="880" y="140" font-size="11" text-anchor="middle" fill="#4c1d95">5 锚框解码</text>
+
+  <g stroke="#0f766e" stroke-width="2" marker-end="url(#a)">
+    <line x1="160" y1="126" x2="192" y2="126"/>
+    <line x1="385" y1="126" x2="417" y2="126"/>
+    <line x1="630" y1="126" x2="662" y2="126"/>
+    <line x1="795" y1="126" x2="827" y2="126"/>
+  </g>
+  <!-- 高分辨率旁路 -->
+  <path d="M290,164 V210 H525 V168" fill="none" stroke="#4f46e5" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="300" y="205" font-size="11" fill="#4f46e5">26×26×64 细粒度特征（浅层）</text>
+  <circle r="5" fill="#0f766e">
+    <animateMotion dur="3s" repeatCount="indefinite" path="M165,126 H382 M405,126 H417 M440,126 H627 M638,126 H660 M665,126 H825"/>
+  </circle>
+
+  <!-- 锚框 k-means -->
+  <text x="30" y="240" font-size="15" fill="#134e4a" font-weight="bold">k-means 聚类锚框（替代手工先验）</text>
+  <g transform="translate(50,258)" stroke="#99f6e4" fill="#ccfbf1">
+    <rect width="150" height="150"/>
+  </g>
+  <g transform="translate(60,270)">
+    <rect x="2" width="20" height="115" fill="none" stroke="#0f766e" stroke-width="2"><animate attributeName="opacity" values="1;0.4;1" dur="1.6s" repeatCount="indefinite"/></rect>
+    <rect x="26" width="34" height="70" fill="none" stroke="#dc2626" stroke-width="2"><animate attributeName="opacity" values="0.4;1;0.4" dur="1.6s" repeatCount="indefinite"/></rect>
+    <rect x="64" width="44" height="46" fill="none" stroke="#7c3aed" stroke-width="2"><animate attributeName="opacity" values="1;0.4;1" dur="2.2s" repeatCount="indefinite"/></rect>
+    <rect x="112" width="24" height="132" fill="none" stroke="#d97706" stroke-width="2"/>
+    <rect x="140" width="9" height="92" fill="none" stroke="#0369a1" stroke-width="2"/>
+  </g>
+  <text x="220" y="285" font-size="12" fill="#475569">每个 13×13 格子预测 5 个锚框（k-means k=5，距离取 1−IoU 使框更贴合数据）</text>
+  <text x="220" y="308" font-size="12" fill="#475569">网络只回归偏移量 (tx,ty,tw,th)：中心用 Sigmoid 约束在格内，宽高乘锚框并取 exp</text>
+  <text x="220" y="331" font-size="12" fill="#475569">置信度 σ(to) 用 Sigmoid；损失 = Σ 坐标/宽高 MSE + 分类交叉熵 + 无目标置信度</text>
+  <text x="220" y="354" font-size="12" fill="#475569">其它改进：BN、高分辨率微调、wordtree（本文档的 VOC 版为 20 类）</text>
+
+  <!-- reorg 演示 -->
+  <text x="30" y="415" font-size="14" fill="#134e4a" font-weight="bold">[reorg]：把空间分辨率换成交错通道，保住小目标细节</text>
+  <g transform="translate(50,430)">
+    <rect width="60" height="60" fill="#bae6fd" stroke="#0284c7"/>
+    <rect x="30" width="30" height="30" fill="#7dd3fc" stroke="#0284c7"/><rect x="0" y="30" width="30" height="30" fill="#7dd3fc" stroke="#0284c7"/>
+    <rect x="30" y="30" width="30" height="30" fill="#38bdf8" stroke="#0284c7"/>
+    <text x="8" y="20" font-size="9" fill="#0c4a6e">q1</text><text x="40" y="20" font-size="9" fill="#0c4a6e">q2</text>
+    <text x="8" y="50" font-size="9" fill="#0c4a6e">q3</text><text x="40" y="50" font-size="9" fill="#0c4a6e">q4</text>
+    <text x="70" y="34" font-size="13" fill="#0f766e">→</text>
+    <g transform="translate(95,0)">
+      <rect width="60" height="60" fill="#c7d2fe" stroke="#4f46e5"/>
+      <rect x="0" width="15" height="15" fill="#a5b4fc"/><rect x="15" width="15" height="15" fill="#818cf8"/>
+      <rect x="0" y="15" width="15" height="15" fill="#6366f1"/><rect x="15" y="15" width="15" height="15" fill="#4f46e5"/>
+      <rect x="30" width="30" height="60" fill="#c7d2fe" stroke="#4f46e5"/>
+      <text x="20" y="36" font-size="9" fill="#312e81">通道交错</text>
+    </g>
+    <text x="170" y="34" font-size="12" fill="#475569">26×26 → 13×13（通道 ×4），与主干 13×13 特征 concat → 联合卷积</text>
+  </g>
+
+  <rect x="30" y="500" width="900" height="30" rx="6" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="45" y="520" font-size="12" fill="#134e4a">goyolo/v2：darknet-19 + [reorg] + [region] 直接加载 darknet .weights（VOC），letterbox → region 解码 → per-class NMS</text>
 </svg>

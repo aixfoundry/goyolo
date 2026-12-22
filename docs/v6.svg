@@ -1,48 +1,88 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
-  <defs><marker id="ar" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#e11d48"/></marker></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#9f1239"/></marker>
+  </defs>
   <rect width="960" height="540" fill="#fff1f2"/>
-  <text x="30" y="40" font-size="23" font-weight="bold" fill="#881337">YOLOv6-n（meituan 0.4.0）· RepConv 重参数化 + 解耦头</text>
-  <text x="30" y="64" font-size="12.5" fill="#57534e">为部署而生：训练时多分支、推理时单分支。</text>
-  <text x="30" y="82" font-size="12.5" fill="#57534e">goyolo/v6 加载的已是部署融合形态（三分支权重数学合并成单个 3×3）。</text>
-  <rect x="30" y="96" width="152" height="62" rx="8" fill="#fecdd3" stroke="#e11d48" stroke-width="1.5"/>
-  <text x="106.0" y="132.9" font-size="11" text-anchor="middle" fill="#881337">输入 640×640</text>
-  <rect x="216" y="96" width="152" height="62" rx="8" fill="#fecdd3" stroke="#e11d48" stroke-width="1.5"/>
-  <text x="292.0" y="125.4" font-size="11" text-anchor="middle" fill="#881337">EfficientRep</text>
-  <text x="292.0" y="140.4" font-size="11" text-anchor="middle" fill="#881337">主干（RepConv 堆叠）</text>
-  <rect x="402" y="96" width="152" height="62" rx="8" fill="#fecdd3" stroke="#e11d48" stroke-width="1.5"/>
-  <text x="478.0" y="125.4" font-size="11" text-anchor="middle" fill="#881337">Rep-PAN</text>
-  <text x="478.0" y="140.4" font-size="11" text-anchor="middle" fill="#881337">颈部全 RepConv</text>
-  <rect x="588" y="96" width="152" height="62" rx="8" fill="#fecdd3" stroke="#e11d48" stroke-width="1.5"/>
-  <text x="664.0" y="117.9" font-size="11" text-anchor="middle" fill="#881337">解耦头</text>
-  <text x="664.0" y="132.9" font-size="11" text-anchor="middle" fill="#881337">reg 4 通道</text>
-  <text x="664.0" y="147.9" font-size="11" text-anchor="middle" fill="#881337">cls nc 通道</text>
-  <rect x="774" y="96" width="152" height="62" rx="8" fill="#fecdd3" stroke="#e11d48" stroke-width="1.5"/>
-  <text x="850.0" y="125.4" font-size="11" text-anchor="middle" fill="#881337">dist2bbox</text>
-  <text x="850.0" y="140.4" font-size="11" text-anchor="middle" fill="#881337">→ NMS</text>
-  <line x1="184" y1="127.0" x2="212" y2="127.0" stroke="#e11d48" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="370" y1="127.0" x2="398" y2="127.0" stroke="#e11d48" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="556" y1="127.0" x2="584" y2="127.0" stroke="#e11d48" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <line x1="742" y1="127.0" x2="770" y2="127.0" stroke="#e11d48" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
-    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
-  </line>
-  <rect x="30" y="180" width="440" height="130" rx="8" fill="#ffe4e6" fill-opacity="0.55" stroke="#e11d48" stroke-width="1.2"/>
-  <text x="44" y="204" font-size="13" font-weight="bold" fill="#881337">RepConv 重参数化</text>
-  <text x="44" y="226" font-size="12" fill="#374151">训练态：3×3 conv+BN、1×1 conv+BN、identity(BN) 三分支并行</text>
-  <text x="44" y="245" font-size="12" fill="#374151">推理态：W′ = W3×3 + pad(W1×1)，b′ = 对应偏置相加</text>
-  <text x="44" y="264" font-size="12" fill="#374151">分支逐元素相加 = 单卷积的线性叠加，输出逐位等价</text>
-  <text x="44" y="283" font-size="12" fill="#374151">导出时已完成融合与 BN 折叠 → 推理无分支开销</text>
-  <rect x="520" y="180" width="440" height="149" rx="8" fill="#ffe4e6" fill-opacity="0.55" stroke="#e11d48" stroke-width="1.2"/>
-  <text x="534" y="204" font-size="13" font-weight="bold" fill="#881337">EfficientRep + 解耦头</text>
-  <text x="534" y="226" font-size="12" fill="#374151">主干/颈部全用 RepConv；下采样直接 stride-2 RepConv（无 short</text>
-  <text x="534" y="245" font-size="12" fill="#374151">cut）</text>
-  <text x="534" y="264" font-size="12" fill="#374151">硬件友好、延迟更低；Rep-PAN 双向特征融合</text>
-  <text x="534" y="283" font-size="12" fill="#374151">v6-n 头部不走 DFL：reg_preds 直接 4 通道回归 l,t,r,b</text>
-  <text x="534" y="302" font-size="12" fill="#374151">dist2bbox：格点 (0.5,0.5) 网格单位 + 距离 → xyxy → NMS</text>
-  <text x="30" y="524" font-size="12" fill="#57534e">goyolo/v6：加载 meituan 0.4.0 的 yolov6n.safetensors；bus.jpg 13/13 检测配对、无多检</text>
+  <text x="30" y="42" font-size="24" fill="#4c0519" font-weight="bold">YOLOv6-n（meituan 0.4.0）· RepVGG 重参数化 + Rep-PAN + 解耦头</text>
+  <text x="30" y="66" font-size="13" fill="#57534e">为部署而生：训练时多分支、推理时单分支。goyolo/v6 加载的已是部署融合形态（Residual 块按渠道合并成单个 3×3）</text>
+
+  <!-- RepVGG 重参数化 -->
+  <text x="30" y="98" font-size="14" fill="#4c0519" font-weight="bold">RepConv：训练态 3×3 + 1×1 + identity 三分支 → 推理态融合为一个 3×3 卷积</text>
+  <g transform="translate(40,112)">
+    <rect width="110" height="120" rx="6" fill="#fecdd3" stroke="#e11d48"/>
+    <text x="55" y="20" font-size="12" text-anchor="middle" fill="#881337">训练态</text>
+    <rect x="12" y="30" width="86" height="22" rx="4" fill="#ffe4e6" stroke="#f43f5e"/><text x="55" y="45" font-size="11" text-anchor="middle" fill="#881337">3×3 conv + BN</text>
+    <rect x="12" y="58" width="86" height="22" rx="4" fill="#ffe4e6" stroke="#f43f5e"/><text x="55" y="73" font-size="11" text-anchor="middle" fill="#881337">1×1 conv + BN</text>
+    <rect x="12" y="86" width="86" height="22" rx="4" fill="#ffe4e6" stroke="#f43f5e"/><text x="55" y="101" font-size="11" text-anchor="middle" fill="#881337">identity(BN)</text>
+    <g stroke="#9f1239" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M140,45 H170 M140,110 H170"/>
+    </g>
+    <g transform="translate(175,45)">
+      <circle cx="0" cy="0" r="16" fill="#fb7185"/><text x="0" y="5" font-size="13" text-anchor="middle" fill="#fff">＋</text>
+    </g>
+    <g stroke="#9f1239" stroke-width="2" fill="none" marker-end="url(#a)"><path d="M196,60 H222"/></g>
+    <g transform="translate(228,20)">
+      <rect width="150" height="80" rx="6" fill="#fda4af" stroke="#e11d48"/>
+      <text x="75" y="30" font-size="12" text-anchor="middle" fill="#881337">推理态：单个 3×3 conv</text>
+      <text x="75" y="52" font-size="11" text-anchor="middle" fill="#881337">W′ = W3×3 + pad(W1×1)</text>
+      <text x="75" y="70" font-size="11" text-anchor="middle" fill="#881337">b′ = b3×3 + b1×1 + BN(0)</text>
+    </g>
+    <circle r="4" fill="#9f1239"><animateMotion dur="1.8s" repeatCount="indefinite" path="M145,41 H168"/></circle>
+    <circle r="4" fill="#9f1239"><animateMotion dur="1.8s" begin="0.6s" repeatCount="indefinite" path="M145,69 H168"/></circle>
+    <circle r="4" fill="#9f1239"><animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite" path="M145,97 H168"/></circle>
+    <text x="400" y="75" font-size="12" fill="#57534e">数学等价的权重合并：三个分支的卷积核</text>
+    <text x="400" y="95" font-size="12" fill="#57534e">零填充对齐后相加（BN 折叠进权重与偏置），</text>
+    <text x="400" y="115" font-size="12" fill="#57534e">分支间逐元素相加 = 单卷积的线性叠加</text>
+  </g>
+
+  <!-- 结构 -->
+  <text x="30" y="245" font-size="14" fill="#4c0519" font-weight="bold">EfficientRep 主干 + Rep-PAN 颈部</text>
+  <g transform="translate(40,258)">
+    <rect width="150" height="60" rx="6" fill="#fecdd3" stroke="#e11d48"/>
+    <text x="75" y="24" font-size="12" text-anchor="middle" fill="#881337">EfficientRep 主干</text>
+    <text x="75" y="42" font-size="11" text-anchor="middle" fill="#881337">RepConv 堆叠 + RepVGG</text>
+    <rect x="180" y="0" width="150" height="60" rx="6" fill="#fecdd3" stroke="#e11d48"/>
+    <text x="255" y="24" font-size="12" text-anchor="middle" fill="#881337">Rep-PAN 颈部</text>
+    <text x="255" y="42" font-size="11" text-anchor="middle" fill="#881337">上/下采样路径全用 RepConv</text>
+    <rect x="360" y="0" width="180" height="60" rx="6" fill="#fed7aa" stroke="#ea580c"/>
+    <text x="450" y="24" font-size="12" text-anchor="middle" fill="#7c2d12">Efficient 解耦头</text>
+    <text x="450" y="42" font-size="11" text-anchor="middle" fill="#7c2d12">cls / reg 两支 3×3 → 1×1 输出</text>
+    <g stroke="#9f1239" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M152,30 H176 M332,30 H356"/>
+    </g>
+    <circle r="4" fill="#9f1239"><animateMotion dur="2s" repeatCount="indefinite" path="M156,30 H172 M336,30 H352"/></circle>
+    <text x="560" y="24" font-size="12" fill="#57534e">颈部无额外 shortcut，</text>
+    <text x="560" y="44" font-size="12" fill="#57534e">下采样直接步长 2 的 RepConv，</text>
+    <text x="560" y="64" font-size="12" fill="#57534e">硬件友好、延迟更低</text>
+  </g>
+
+  <!-- 头部无 DFL -->
+  <text x="30" y="360" font-size="14" fill="#4c0519" font-weight="bold">v6-n 头部不走 DFL：reg_preds 直接 4 通道回归</text>
+  <g transform="translate(40,375)">
+    <rect width="170" height="56" rx="6" fill="#fed7aa" stroke="#ea580c"/>
+    <text x="85" y="24" font-size="12" text-anchor="middle" fill="#7c2d12">reg_preds（4 通道）</text>
+    <text x="85" y="44" font-size="11" text-anchor="middle" fill="#7c2d12">l,t,r,b 距离直接回归</text>
+    <rect x="200" y="0" width="170" height="56" rx="6" fill="#fbcfe8" stroke="#db2777"/>
+    <text x="285" y="24" font-size="12" text-anchor="middle" fill="#831843">cls_preds（nc 通道）</text>
+    <text x="285" y="44" font-size="11" text-anchor="middle" fill="#831843">Sigmoid 类分数</text>
+    <g stroke="#9f1239" stroke-width="2" fill="none" marker-end="url(#a)">
+      <path d="M172,40 L200,25 M172,45 L200,35"/>
+    </g>
+    <g transform="translate(400,0)">
+      <rect width="210" height="56" rx="6" fill="#e9d5ff" stroke="#7c3aed"/>
+      <text x="105" y="24" font-size="12" text-anchor="middle" fill="#4c1d95">dist2bbox：格点 + (l,t) ↔ (r,b)</text>
+      <text x="105" y="44" font-size="11" text-anchor="middle" fill="#4c1d95">anchor=(0.5,0.5) 网格单位</text>
+    </g>
+    <path d="M372,30 H396" stroke="#9f1239" stroke-width="2" marker-end="url(#a)"/>
+    <circle r="4" fill="#9f1239"><animateMotion dur="2s" repeatCount="indefinite" path="M176,42 L198,27"/></circle>
+  </g>
+
+  <!-- 三个尺度 -->
+  <g transform="translate(40,460)">
+    <rect width="150" height="30" rx="4" fill="#fed7aa" stroke="#ea580c"/><text x="75" y="20" font-size="11" text-anchor="middle" fill="#7c2d12">P5 20×20</text>
+    <rect x="160" width="150" height="30" rx="4" fill="#fecdd3" stroke="#e11d48"/><text x="235" y="20" font-size="11" text-anchor="middle" fill="#881337">P4 40×40</text>
+    <rect x="320" width="150" height="30" rx="4" fill="#d9f99d" stroke="#65a30d"/><text x="395" y="20" font-size="11" text-anchor="middle" fill="#365314">P3 80×80</text>
+    <text x="490" y="20" font-size="12" fill="#57534e">→ 拼平 8535 点 → Sigmoid → NMS</text>
+  </g>
+  <text x="30" y="530" font-size="12" fill="#57534e">goyolo/v6：加载 meituan 0.4.0 的 yolov6n.safetensors（导出时已完成 RepVGG 融合与 BN 折叠）；golden parity + bus.jpg 13/13 检测配对</text>
 </svg>
