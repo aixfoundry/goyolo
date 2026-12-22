@@ -11,7 +11,7 @@ import (
 // one2one topk 7/topk2 1 ×0.2 on detached features, reg_max=16 DFL box loss);
 // the safetensors carries the one2one branch weights.
 func TestTrainGate(t *testing.T) {
-	train.RunGateE2E(t, func() (train.GateE2EModel, error) {
+	train.RunGateE2E(t, func() (train.GateDualModel, error) {
 		return Load[float32]("n", 80, "../testdata/yolov10n.safetensors")
 	}, train.GatePaths{Tag: "yolov10n", NC: 80, RegMax: 16, Strides: []int{8, 16, 32}})
 }

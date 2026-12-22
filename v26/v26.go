@@ -167,10 +167,10 @@ func New[T gotorch.DType](size string, nc int) (*Model[T], error) {
 
 // Load builds the model for size and copies an exported safetensors state in
 // by exact name.
-// ForwardTrainE2E runs to the raw head outputs for the training loss: the
+// ForwardTrainDual runs to the raw head outputs for the training loss: the
 // one2many box/cls logits and the one2one branch evaluated on detached
 // features (its loss stays out of the backbone graph), plus level shapes.
-func (m *Model[T]) ForwardTrainE2E(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+func (m *Model[T]) ForwardTrainDual(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
 	if _, err := m.g.ForwardN(x, m.g.Len()-1); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}

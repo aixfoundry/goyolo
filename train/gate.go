@@ -395,14 +395,14 @@ func compareGoldenT(t *testing.T, live map[string]*gotorch.Tensor[float32],
 	}
 }
 
-// GateE2EModel is the model surface of an end-to-end head version (YOLO26):
-// ForwardTrainE2E returns the one2many head outputs plus the one2one branch
+// GateDualModel is the model surface of an end-to-end head version (YOLO26):
+// ForwardTrainDual returns the one2many head outputs plus the one2one branch
 // evaluated on detached features.
-type GateE2EModel interface {
+type GateDualModel interface {
 	Parameters() iter.Seq2[string, *gotorch.Tensor[float32]]
 	Buffers() iter.Seq2[string, *gotorch.Tensor[float32]]
 	Train(mode bool)
-	ForwardTrainE2E(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32],
+	ForwardTrainDual(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32],
 		*gotorch.Tensor[float32], *gotorch.Tensor[float32], [][2]int, error)
 }
 
@@ -410,7 +410,7 @@ type GateE2EModel interface {
 // (topk 10) and one2one (topk 7, topk2 1) v8 losses — the latter computed on
 // detached features, so its gradients stop at the one2one branch. All gates
 // match RunGate; the golden json loss items are the summed components.
-func RunGateE2E(t *testing.T, load func() (GateE2EModel, error), p GatePaths) {
+func RunGateE2E(t *testing.T, load func() (GateDualModel, error), p GatePaths) {
 	t.Helper()
 	golden := gateGolden(t, p)
 	gate := gateTensors(t, p, p.Tag+"_train_gate.safetensors")
@@ -437,7 +437,7 @@ func RunGateE2E(t *testing.T, load func() (GateE2EModel, error), p GatePaths) {
 		t.Fatal(err)
 	}
 	m.Train(true)
-	box, cls, _, _, shapes, err := m.ForwardTrainE2E(x)
+	box, cls, _, _, shapes, err := m.ForwardTrainDual(x)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func RunGateE2E(t *testing.T, load func() (GateE2EModel, error), p GatePaths) {
 	}
 	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
 	for step := range golden.Steps {
-		box, cls, box2, cls2, shapes, err := m.ForwardTrainE2E(x)
+		box, cls, box2, cls2, shapes, err := m.ForwardTrainDual(x)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -537,7 +537,7 @@ func RunGateE2E(t *testing.T, load func() (GateE2EModel, error), p GatePaths) {
 	compareGoldenT(t, namedTensors(m), gate, "final", 0, p.MaxDiff, nil)
 }
 
-func loadGateE2E(t *testing.T, load func() (GateE2EModel, error)) GateE2EModel {
+func loadGateE2E(t *testing.T, load func() (GateDualModel, error)) GateDualModel {
 	t.Helper()
 	m, err := load()
 	if err != nil {

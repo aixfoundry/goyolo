@@ -189,9 +189,9 @@ func makeDivisible(v float64, d int) int {
 	return int(math.Ceil(v/float64(d))) * d
 }
 
-// ForwardTrainE2E runs to the raw head outputs for the training loss: the
+// ForwardTrainDual runs to the raw head outputs for the training loss: the
 // one2many head outputs plus the one2one branch on detached features.
-func (m *Model[T]) ForwardTrainE2E(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
+func (m *Model[T]) ForwardTrainDual(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], *gotorch.Tensor[T], [][2]int, error) {
 	if _, err := m.g.ForwardN(x, m.g.Len()-1); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
