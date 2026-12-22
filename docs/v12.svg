@@ -1,81 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
-  <defs>
-    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#431407"/></marker>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
+  <defs><marker id="ar" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#c2410c"/></marker></defs>
   <rect width="960" height="540" fill="#fff7ed"/>
-  <text x="30" y="42" font-size="24" fill="#431407" font-weight="bold">YOLO12 · 区域注意力 A2C2f——以注意力为中心的网络（2025）</text>
-  <text x="30" y="66" font-size="13" fill="#57534e">把 CNN 的「需要大感受野」交给注意力做，把「平移等变」留给必要的卷积——第一个全注意力中心的 YOLO</text>
-
-  <!-- 动机 -->
-  <text x="30" y="98" font-size="14" fill="#431407" font-weight="bold">动机：标准自注意力对检测太贵，卷积的感受野太局部</text>
-  <g transform="translate(40,112)">
-    <rect width="280" height="80" rx="6" fill="#fed7aa" stroke="#ea580c"/>
-    <text x="140" y="26" font-size="12" text-anchor="middle" fill="#7c2d12">标准 MHSA：O(L²)——80×80 特征</text>
-    <text x="140" y="48" font-size="12" text-anchor="middle" fill="#7c2d12">上算不动的代价 ≈ 整个主干</text>
-    <text x="140" y="70" font-size="11" text-anchor="middle" fill="#7c2d12">（ViT 式全局注意力在检测上不可行）</text>
-    <rect x="300" width="280" height="80" rx="6" fill="#fdba74" stroke="#ea580c"/>
-    <text x="440" y="26" font-size="12" text-anchor="middle" fill="#7c2d12">卷积：感受野局部、层数堆叠</text>
-    <text x="440" y="48" font-size="12" text-anchor="middle" fill="#7c2d12">才能扩大视野，效率好但全局</text>
-    <text x="440" y="70" font-size="11" text-anchor="middle" fill="#7c2d12">推理弱（遮挡/大目标上下文）</text>
-    <rect x="600" width="300" height="80" rx="6" fill="#fb923c" stroke="#c2410c"/>
-    <text x="750" y="26" font-size="12" text-anchor="middle" fill="#431407" font-weight="bold">区域注意力 Area Attention</text>
-    <text x="750" y="48" font-size="12" text-anchor="middle" fill="#431407">把特征图切成 l 个区域，注意力只在</text>
-    <text x="750" y="70" font-size="11" text-anchor="middle" fill="#431407">区域内做：O(L²/l·r)，保持全局性、大幅省算</text>
-    <g stroke="#431407" stroke-width="2" fill="none" marker-end="url(#a)"><path d="M282,52 H296 M582,52 H596"/></g>
-  </g>
-
-  <!-- A2C2f -->
-  <text x="30" y="230" font-size="14" fill="#431407" font-weight="bold">A2C2f 块：C2f 骨架 + ABlock（AAttn + BN 前）</text>
-  <g transform="translate(40,245)">
-    <rect width="100" height="90" rx="6" fill="#fdba74" stroke="#ea580c"/>
-    <text x="50" y="34" font-size="12" text-anchor="middle" fill="#7c2d12">输入</text>
-    <text x="50" y="54" font-size="11" text-anchor="middle" fill="#7c2d12">1×1 split ½</text>
-    <rect x="135" width="200" height="90" rx="6" fill="#fed7aa" stroke="#ea580c"/>
-    <text x="235" y="22" font-size="12" text-anchor="middle" fill="#7c2d12">ABlock</text>
-    <text x="235" y="42" font-size="11" text-anchor="middle" fill="#7c2d12">r50+ 档：1×1 → AAttn → BN</text>
-    <text x="235" y="60" font-size="11" text-anchor="middle" fill="#7c2d12">n/r 档：保持 Conv-Bottleneck</text>
-    <text x="235" y="78" font-size="11" text-anchor="middle" fill="#7c2d12">（小模型注意力不划算）</text>
-    <rect x="370" width="180" height="90" rx="6" fill="#fed7aa" stroke="#ea580c"/>
-    <text x="460" y="26" font-size="12" text-anchor="middle" fill="#7c2d12">AAttn：AMaxPool 提 Q</text>
-    <text x="460" y="46" font-size="11" text-anchor="middle" fill="#7c2d12">K/V 共享一张图，注意力</text>
-    <text x="460" y="66" font-size="11" text-anchor="middle" fill="#7c2d12">在 (l×r) 区域内计算</text>
-    <rect x="585" width="120" height="90" rx="6" fill="#fdba74" stroke="#ea580c"/>
-    <text x="645" y="34" font-size="12" text-anchor="middle" fill="#7c2d12">Concat 全中继</text>
-    <text x="645" y="54" font-size="11" text-anchor="middle" fill="#7c2d12">+ 1×1 融合</text>
-    <g stroke="#431407" stroke-width="2" fill="none" marker-end="url(#a)">
-      <path d="M102,45 H131 M337,45 H366 M552,45 H581"/>
-    </g>
-    <circle r="4" fill="#431407"><animateMotion dur="2.2s" repeatCount="indefinite" path="M106,45 H127 M341,45 H362 M556,45 H578"/></circle>
-    <text x="720" y="34" font-size="12" fill="#57534e">AMaxPool：对 Q 做跨通道 2×2</text>
-    <text x="720" y="54" font-size="12" fill="#57534e">最大池化，把空间记忆降 4 倍，</text>
-    <text x="720" y="74" font-size="12" fill="#57534e">注意力内存占用大幅下降</text>
-  </g>
-
-  <!-- 区域示意 -->
-  <text x="30" y="375" font-size="14" fill="#431407" font-weight="bold">区域注意力示意：20×20 特征 → l=4 个区域，各区域内自注意力</text>
-  <g transform="translate(50,390)">
-    <rect width="200" height="100" fill="#fed7aa" stroke="#ea580c"/>
-    <rect width="100" height="50" fill="#fb923c" opacity="0.9"><animate attributeName="opacity" values="0.9;0.3;0.3;0.3;0.9" dur="4s" repeatCount="indefinite"/></rect>
-    <rect x="100" width="100" height="50" fill="#fb923c" opacity="0.3"><animate attributeName="opacity" values="0.3;0.9;0.3;0.3;0.3" dur="4s" repeatCount="indefinite"/></rect>
-    <rect y="50" width="100" height="50" fill="#fb923c" opacity="0.3"><animate attributeName="opacity" values="0.3;0.3;0.9;0.3;0.3" dur="4s" repeatCount="indefinite"/></rect>
-    <rect x="100" y="50" width="100" height="50" fill="#fb923c" opacity="0.3"><animate attributeName="opacity" values="0.3;0.3;0.3;0.9;0.3" dur="4s" repeatCount="indefinite"/></rect>
-    <line x1="100" y1="0" x2="100" y2="100" stroke="#7c2d12" stroke-width="2"/>
-    <line x1="0" y1="50" x2="200" y2="50" stroke="#7c2d12" stroke-width="2"/>
-    <text x="50" y="30" font-size="10" text-anchor="middle" fill="#431407">区域 1：区域内注意力激活</text>
-    <text x="50" y="45" font-size="10" text-anchor="middle" fill="#431407">（其余区域空闲，算力 ÷l）</text>
-    <text x="230" y="30" font-size="12" fill="#57534e">跨区域目标靠 PAN 双向特征融合补上；</text>
-    <text x="230" y="52" font-size="12" fill="#57534e">区域注意力在保持「每个位置都能看到</text>
-    <text x="230" y="74" font-size="12" fill="#57534e">大片上下文」的同时，把注意力开销</text>
-    <text x="230" y="96" font-size="12" fill="#57534e">压到与卷积同量级——n/s 档也可负担</text>
-  </g>
-
-  <!-- 颈部 -->
-  <g transform="translate(560,390)">
-    <rect width="340" height="100" rx="6" fill="#fed7aa" stroke="#ea580c"/>
-    <text x="170" y="26" font-size="12" text-anchor="middle" fill="#7c2d12" font-weight="bold">主干/颈部布局（同 v8 槽位替换）</text>
-    <text x="170" y="48" font-size="11" text-anchor="middle" fill="#7c2d12">浅层 Conv-下采样保持卷积（低分辨率不划算）</text>
-    <text x="170" y="66" font-size="11" text-anchor="middle" fill="#7c2d12">深阶段 C2f 槽位换 A2C2f；颈部 C3k2；</text>
-    <text x="170" y="84" font-size="11" text-anchor="middle" fill="#7c2d12">SPPF 保留；头与 v8 一致（DFL + NMS）</text>
-  </g>
-  <text x="30" y="530" font-size="12" fill="#57534e">goyolo/v12：AAttn/ABlock/A2C2f 块库 + 表驱动装配；加载导出的 yolov12n.safetensors；golden parity + bus.jpg 检测配对</text>
+  <text x="30" y="40" font-size="23" font-weight="bold" fill="#7c2d12">YOLO12 · 区域注意力 A2C2f——以注意力为中心的网络（2025）</text>
+  <text x="30" y="64" font-size="12.5" fill="#57534e">把「大感受野」交给注意力、「平移等变」留给必要卷积——</text>
+  <text x="30" y="82" font-size="12.5" fill="#57534e">第一个全注意力中心的 YOLO。区域注意力把 O(L²) 压到 O(L²/l·r)。</text>
+  <rect x="30" y="96" width="152" height="62" rx="8" fill="#fdba74" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="106.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">输入 640×640</text>
+  <rect x="216" y="96" width="152" height="62" rx="8" fill="#fdba74" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="292.0" y="117.9" font-size="11" text-anchor="middle" fill="#7c2d12">浅层</text>
+  <text x="292.0" y="132.9" font-size="11" text-anchor="middle" fill="#7c2d12">Conv 下采样</text>
+  <text x="292.0" y="147.9" font-size="11" text-anchor="middle" fill="#7c2d12">（低分辨率不划算）</text>
+  <rect x="402" y="96" width="152" height="62" rx="8" fill="#fdba74" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="478.0" y="125.4" font-size="11" text-anchor="middle" fill="#7c2d12">A2C2f</text>
+  <text x="478.0" y="140.4" font-size="11" text-anchor="middle" fill="#7c2d12">ABlock 区域注意力</text>
+  <rect x="588" y="96" width="152" height="62" rx="8" fill="#fdba74" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="664.0" y="125.4" font-size="11" text-anchor="middle" fill="#7c2d12">SPPF + PAN</text>
+  <text x="664.0" y="140.4" font-size="11" text-anchor="middle" fill="#7c2d12">颈部 C3k2</text>
+  <rect x="774" y="96" width="152" height="62" rx="8" fill="#fdba74" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="850.0" y="125.4" font-size="11" text-anchor="middle" fill="#7c2d12">解耦头 + DFL</text>
+  <text x="850.0" y="140.4" font-size="11" text-anchor="middle" fill="#7c2d12">→ NMS</text>
+  <line x1="184" y1="127.0" x2="212" y2="127.0" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <line x1="370" y1="127.0" x2="398" y2="127.0" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <line x1="556" y1="127.0" x2="584" y2="127.0" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <line x1="742" y1="127.0" x2="770" y2="127.0" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <rect x="30" y="180" width="440" height="130" rx="8" fill="#fed7aa" fill-opacity="0.55" stroke="#c2410c" stroke-width="1.2"/>
+  <text x="44" y="204" font-size="13" font-weight="bold" fill="#7c2d12">区域注意力 Area Attention</text>
+  <text x="44" y="226" font-size="12" fill="#374151">特征图切 l 个区域（如 4 区），注意力只在区域内计算</text>
+  <text x="44" y="245" font-size="12" fill="#374151">复杂度 O(L²/l·r)：全局性保住、算力与卷积同量级</text>
+  <text x="44" y="264" font-size="12" fill="#374151">跨区域目标靠 PAN 双向特征融合补上</text>
+  <text x="44" y="283" font-size="12" fill="#374151">AMaxPool：Q 走跨通道 2×2 最大池化，空间记忆降 4 倍</text>
+  <rect x="520" y="180" width="440" height="168" rx="8" fill="#fed7aa" fill-opacity="0.55" stroke="#c2410c" stroke-width="1.2"/>
+  <text x="534" y="204" font-size="13" font-weight="bold" fill="#7c2d12">A2C2f 块与布局</text>
+  <text x="534" y="226" font-size="12" fill="#374151">A2C2f = C2f 骨架 + ABlock（1×1 → AAttn → BN）</text>
+  <text x="534" y="245" font-size="12" fill="#374151">n/r 小档保留 Conv-Bottleneck（小模型注意力不划算），r50+ 用 A</text>
+  <text x="534" y="264" font-size="12" fill="#374151">Block</text>
+  <text x="534" y="283" font-size="12" fill="#374151">深阶段 C2f 槽位换 A2C2f；颈部 C3k2；SPPF 保留；头与 v8 一致</text>
+  <text x="534" y="302" font-size="12" fill="#374151">goyolo/v12：AAttn/ABlock/A2C2f 块库 + 表驱动装配，golden p</text>
+  <text x="534" y="321" font-size="12" fill="#374151">arity + bus.jpg 配对</text>
 </svg>

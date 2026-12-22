@@ -1,79 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="Menlo,Consolas,monospace">
-  <defs>
-    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a044e"/></marker>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" font-family="'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
+  <defs><marker id="ar" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#9333ea"/></marker></defs>
   <rect width="960" height="540" fill="#fdf4ff"/>
-  <text x="30" y="42" font-size="24" fill="#4a044e" font-weight="bold">YOLOv9-t · GELAN（广义 ELAN）+ CSP-PAFPN（2024）</text>
-  <text x="30" y="66" font-size="13" fill="#57534e">解决「信息瓶颈」：用可编程梯度信息（PGI）保住训练时主干学到的东西；v9-t 的骨架全部由可重参数化的 ELAN 组构成</text>
-
-  <!-- 信息瓶颈问题 -->
-  <text x="30" y="98" font-size="14" fill="#4a044e" font-weight="bold">动机：深层网络的信息瓶颈</text>
-  <g transform="translate(40,112)">
-    <rect width="190" height="80" rx="6" fill="#fae8ff" stroke="#a855f7"/>
-    <text x="95" y="26" font-size="12" text-anchor="middle" fill="#581c87">前向：一层层提取，信息被压缩</text>
-    <text x="95" y="46" font-size="12" text-anchor="middle" fill="#581c87">→ 反传时早期层拿到的梯度</text>
-    <text x="95" y="66" font-size="12" text-anchor="middle" fill="#581c87">可能丢失「目标是什么」的关键信息</text>
-    <rect x="220" y="0" width="190" height="80" rx="6" fill="#f3e8ff" stroke="#a855f7"/>
-    <text x="315" y="26" font-size="12" text-anchor="middle" fill="#581c87">PGI：给主干加一条辅助可逆分支</text>
-    <text x="315" y="46" font-size="12" text-anchor="middle" fill="#581c87">（辅助监督 + 可编程组合），</text>
-    <text x="315" y="66" font-size="12" text-anchor="middle" fill="#581c87">训练保信息、推理可剥离</text>
-    <g stroke="#4a044e" stroke-width="2" fill="none" marker-end="url(#a)"><path d="M192,40 H216"/></g>
-  </g>
-
-  <!-- GELAN -->
-  <text x="30" y="235" font-size="14" fill="#4a044e" font-weight="bold">GELAN：把「任意计算块」装进 ELAN 骨架——结构泛化的层聚合</text>
-  <g transform="translate(40,250)">
-    <rect width="120" height="80" rx="6" fill="#f3e8ff" stroke="#a855f7"/>
-    <text x="60" y="30" font-size="12" text-anchor="middle" fill="#581c87">RepNCSPELAN4</text>
-    <text x="60" y="50" font-size="11" text-anchor="middle" fill="#581c87">CSP 外壳 ×</text>
-    <text x="60" y="66" font-size="11" text-anchor="middle" fill="#581c87">双 ELAN（RepConv 块）</text>
-    <g transform="translate(150,10)">
-      <rect width="80" height="60" rx="6" fill="#f5d0fe" stroke="#c026d3"/>
-      <text x="40" y="24" font-size="11" text-anchor="middle" fill="#701a75">Rep 分支 1</text>
-      <text x="40" y="42" font-size="11" text-anchor="middle" fill="#701a75">Rep 分支 2</text>
-    </g>
-    <g transform="translate(265,10)">
-      <rect width="80" height="60" rx="6" fill="#f5d0fe" stroke="#c026d3"/>
-      <text x="40" y="24" font-size="11" text-anchor="middle" fill="#701a75">Rep 分支 3</text>
-      <text x="40" y="42" font-size="11" text-anchor="middle" fill="#701a75">Rep 分支 4</text>
-    </g>
-    <g transform="translate(380,10)">
-      <rect width="110" height="60" rx="6" fill="#f3e8ff" stroke="#a855f7"/>
-      <text x="55" y="24" font-size="12" text-anchor="middle" fill="#581c87">Concat + 1×1</text>
-      <text x="55" y="44" font-size="11" text-anchor="middle" fill="#581c87">→ CSP 输出</text>
-    </g>
-    <g stroke="#4a044e" stroke-width="2" fill="none" marker-end="url(#a)">
-      <path d="M122,40 H146 M232,40 H261 M347,40 H376"/>
-    </g>
-    <circle r="4" fill="#4a044e"><animateMotion dur="2s" repeatCount="indefinite" path="M126,40 H142 M236,40 H257 M351,40 H372"/></circle>
-    <text x="510" y="30" font-size="12" fill="#57534e">ELAN 的「多分支→拼接」被抽象成</text>
-    <text x="510" y="50" font-size="12" fill="#57534e">可插任意块的计算单元；分支用</text>
-    <text x="510" y="70" font-size="12" fill="#57534e">RepConv（推理时可融合为单卷积），</text>
-    <text x="510" y="90" font-size="12" fill="#57534e">推理无分支开销</text>
-  </g>
-
-  <!-- CSP-PAFPN -->
-  <text x="30" y="375" font-size="14" fill="#4a044e" font-weight="bold">CSP-PAFPN：标准 PAN 的每段卷积升级为 CSP-ELAN + AConv/SPPELAN</text>
-  <g transform="translate(40,390)">
-    <rect width="160" height="56" rx="6" fill="#fae8ff" stroke="#a855f7"/>
-    <text x="80" y="24" font-size="12" text-anchor="middle" fill="#581c87">SPPELAN（SPP 的 ELAN 化）</text>
-    <text x="80" y="44" font-size="11" text-anchor="middle" fill="#581c87">5×5 池化分支 + CV1/CV2</text>
-    <rect x="190" y="0" width="170" height="56" rx="6" fill="#f5d0fe" stroke="#c026d3"/>
-    <text x="275" y="24" font-size="12" text-anchor="middle" fill="#701a75">AConv（下采样）</text>
-    <text x="275" y="44" font-size="11" text-anchor="middle" fill="#701a75">avgpool ½ + Conv → 减参数</text>
-    <rect x="390" y="0" width="190" height="56" rx="6" fill="#f3e8ff" stroke="#a855f7"/>
-    <text x="485" y="24" font-size="12" text-anchor="middle" fill="#581c87">自顶向下 + 自底向上</text>
-    <text x="485" y="44" font-size="11" text-anchor="middle" fill="#581c87">全部 CSP-ELAN 段 → 三尺度输出</text>
-    <g stroke="#4a044e" stroke-width="2" fill="none" marker-end="url(#a)">
-      <path d="M162,28 H186 M362,28 H386"/>
-    </g>
-    <circle r="4" fill="#4a044e"><animateMotion dur="2.2s" repeatCount="indefinite" path="M166,28 H182 M366,28 H382"/></circle>
-    <text x="600" y="28" font-size="12" fill="#57534e">v9-t 精简变体：通道/深度按 t 档缩放，</text>
-    <text x="600" y="48" font-size="12" fill="#57534e">推理时辅助分支全部剥离，</text>
-    <text x="600" y="68" font-size="12" fill="#57534e">保持轻量（8.4MB 权重）</text>
-  </g>
-
-  <rect x="30" y="490" width="900" height="40" rx="6" fill="#fdf4ff" stroke="#e879f9"/>
-  <text x="45" y="508" font-size="12" fill="#4a044e">goyolo/v9：AConv/RepNCSPELAN4/SPPELAN 块库 + 表驱动装配；加载导出的 yolov9t.safetensors</text>
-  <text x="45" y="524" font-size="12" fill="#4a044e">Head 与 v8 一致（anchor-free 解耦 + DFL）；golden parity + bus.jpg 检测配对</text>
+  <text x="30" y="40" font-size="23" font-weight="bold" fill="#581c87">YOLOv9-t · GELAN + CSP-PAFPN（2024）</text>
+  <text x="30" y="64" font-size="12.5" fill="#57534e">解决深层网络的信息瓶颈：PGI 给主干加可剥离的辅助梯度分支。</text>
+  <text x="30" y="82" font-size="12.5" fill="#57534e">v9-t 骨架全部由可重参数化的 ELAN 组构成，推理无分支开销。</text>
+  <rect x="30" y="96" width="152" height="62" rx="8" fill="#e9d5ff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="106.0" y="132.9" font-size="11" text-anchor="middle" fill="#581c87">输入 640×640</text>
+  <rect x="216" y="96" width="152" height="62" rx="8" fill="#e9d5ff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="292.0" y="125.4" font-size="11" text-anchor="middle" fill="#581c87">主干</text>
+  <text x="292.0" y="140.4" font-size="11" text-anchor="middle" fill="#581c87">RepNCSPELAN4 堆叠</text>
+  <rect x="402" y="96" width="152" height="62" rx="8" fill="#e9d5ff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="478.0" y="125.4" font-size="11" text-anchor="middle" fill="#581c87">SPPELAN</text>
+  <text x="478.0" y="140.4" font-size="11" text-anchor="middle" fill="#581c87">5×5 池化分支 ELAN</text>
+  <rect x="588" y="96" width="152" height="62" rx="8" fill="#e9d5ff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="664.0" y="117.9" font-size="11" text-anchor="middle" fill="#581c87">CSP-PAFPN</text>
+  <text x="664.0" y="132.9" font-size="11" text-anchor="middle" fill="#581c87">AConv 下采样</text>
+  <text x="664.0" y="147.9" font-size="11" text-anchor="middle" fill="#581c87">双向融合</text>
+  <rect x="774" y="96" width="152" height="62" rx="8" fill="#e9d5ff" stroke="#9333ea" stroke-width="1.5"/>
+  <text x="850.0" y="125.4" font-size="11" text-anchor="middle" fill="#581c87">解耦头 + DFL</text>
+  <text x="850.0" y="140.4" font-size="11" text-anchor="middle" fill="#581c87">三尺度 → NMS</text>
+  <line x1="184" y1="127.0" x2="212" y2="127.0" stroke="#9333ea" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <line x1="370" y1="127.0" x2="398" y2="127.0" stroke="#9333ea" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <line x1="556" y1="127.0" x2="584" y2="127.0" stroke="#9333ea" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <line x1="742" y1="127.0" x2="770" y2="127.0" stroke="#9333ea" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ar)">
+    <animate attributeName="stroke-dashoffset" values="12;0" dur="0.55s" repeatCount="indefinite"/>
+  </line>
+  <rect x="30" y="180" width="440" height="111" rx="8" fill="#f3e8ff" fill-opacity="0.55" stroke="#9333ea" stroke-width="1.2"/>
+  <text x="44" y="204" font-size="13" font-weight="bold" fill="#581c87">PGI：可编程梯度信息</text>
+  <text x="44" y="226" font-size="12" fill="#374151">前向逐层压缩会丢「目标是什么」的关键信息，反传时早期层受害</text>
+  <text x="44" y="245" font-size="12" fill="#374151">PGI：辅助监督 + 可编程组合分支，训练保信息</text>
+  <text x="44" y="264" font-size="12" fill="#374151">推理时辅助分支全部剥离 → 零额外开销</text>
+  <rect x="520" y="180" width="440" height="130" rx="8" fill="#f3e8ff" fill-opacity="0.55" stroke="#9333ea" stroke-width="1.2"/>
+  <text x="534" y="204" font-size="13" font-weight="bold" fill="#581c87">GELAN + CSP-PAFPN</text>
+  <text x="534" y="226" font-size="12" fill="#374151">GELAN：把任意计算块装进 ELAN 骨架（结构泛化的层聚合）</text>
+  <text x="534" y="245" font-size="12" fill="#374151">RepNCSPELAN4 = CSP 外壳 × 双 ELAN（分支用可融合的 RepConv）</text>
+  <text x="534" y="264" font-size="12" fill="#374151">AConv 下采样：avgpool ½ + Conv，比常规下采样省参数</text>
+  <text x="534" y="283" font-size="12" fill="#374151">SPPELAN：SPP 的 ELAN 化（池化分支 + CV1/CV2）</text>
+  <text x="30" y="524" font-size="12" fill="#57534e">goyolo/v9：AConv/RepNCSPELAN4/SPPELAN 块库 + 表驱动装配；golden parity + bus.jpg 检测配对</text>
 </svg>
