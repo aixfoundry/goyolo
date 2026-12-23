@@ -41,7 +41,7 @@
         与参考实现的检测逐框配对；权重一键从 Hugging Face 拉取。</p>
         <div class="install rise r5" role="group" aria-label="Install">
           <span class="prompt" aria-hidden="true">$</span>
-          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.3.0</code>
+          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.4.0</code>
         </div>
         <p class="micro rise r5">需要 Go 1.27+；权重用 tools/fetch_weights.sh 下载（支持 HF_ENDPOINT 镜像）。</p>
         <div class="cta rise r6">
@@ -93,7 +93,7 @@ inference: 1.2s  detections: 5
       <p class="kicker">Quick start</p>
       <h2>三步跑起来</h2>
       <pre class="term"><span class="c"># 1) 安装 CLI</span>
-go install github.com/aixfoundry/goyolo/cmd/yolo@v0.3.0
+go install github.com/aixfoundry/goyolo/cmd/yolo@v0.4.0
 
 <span class="c"># 2) 下载权重（国内可 export HF_ENDPOINT=https://hf-mirror.com 免代理）</span>
 goyolo/tools/fetch_weights.sh v7          <span class="c"># 或全部：fetch_weights.sh</span>
@@ -150,6 +150,15 @@ yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
           <tr><td>v8/v9/v10/v11/v12/v13/v26-n @640</td><td>0.4–1.1s</td><td>—</td><td>轻量</td></tr>
         </tbody>
       </table>
+      <p class="blurb">训练步基准（forward + loss + backward，autograd 全程可微；
+      conv 反向样本循环并行化后）：</p>
+      <table>
+        <thead><tr><td>训练步</td><td>优化前</td><td>优化后</td><td>加速</td></tr></thead>
+        <tbody>
+          <tr><td>v8n @320² batch4</td><td>5.92s</td><td class="good">2.54s</td><td>2.33×</td></tr>
+          <tr><td>v6n @640² batch2</td><td>12.83s</td><td class="good">5.23s</td><td>2.45×</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
@@ -160,8 +169,10 @@ yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg</pre>
       <h2>数值保证</h2>
       <div class="note">每个版本带两道门禁：<strong>golden parity</strong>（逐层对照 PyTorch 参考实现，
       atol 1e-2 / rtol 2e-2）与<strong>检测配对</strong>（与参考实现的预测框逐框配对，无漏检、无多检）。
-      gotorch 的并行内核按输出分区、不改累加顺序——默认构建与 <code>GOEXPERIMENT=simd</code>
-      构建、不同线程数下结果逐位一致。</div>
+      全部 14 个版本均可训练：每个版本一份损失转写门禁（v8 系端到端 step-0
+      梯度/状态/最终权重；v4/v6/v7 混沌约束下钉定头 fp64 参考，loss 分项与
+      反传逐元素对比）。gotorch 的并行内核按输出分区、不改累加顺序——默认
+      构建与 <code>GOEXPERIMENT=simd</code> 构建、不同线程数下结果逐位一致。</div>
     </div>
   </section>
 

@@ -3,7 +3,6 @@ package train
 import (
 	"fmt"
 	"math"
-	"os"
 
 	"github.com/aixfoundry/gotorch"
 )
@@ -271,26 +270,6 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 			}
 			// tobj values: detached IoU clamped at 0
 			iouVals := iou.t.Detach().Data()
-			if os.Getenv("V7DBG") != "" && lvl == 2 {
-				cd := ciou.t.Detach().Data()
-				fmt.Println("go lvl2 ciou:", cd[:n])
-				for k := range asg {
-					if asg[k].b == 0 && asg[k].a == 0 {
-						fmt.Printf("go asgn b0a0: gi%d gj%d cls%d\n", asg[k].gi, asg[k].gj, asg[k].cls)
-					}
-				}
-				for k := 0; k < min(n, 3); k++ {
-					fmt.Printf("go row%d: b%d a%d gi%d gj%d cx %.7f cy %.7f tw %.3f th %.3f aw %.4f ah %.4f\n",
-						k, asg[k].b, asg[k].a, asg[k].gi, asg[k].gj, asg[k].cx, asg[k].cy, asg[k].tw, asg[k].th, asg[k].aw, asg[k].ah)
-				}
-				pbd := pb2.Detach().Data()
-				for k := 0; k < min(n, 3); k++ {
-					fmt.Printf("go row%d logits: %v\n", k, pbd[k*4:k*4+4])
-				}
-				if g := iou.t.Grad(); g != nil {
-					fmt.Println("go lvl2 grad wrt logit-w:", g.Data()[:min(n, 8)])
-				}
-			}
 			for k := range asg {
 				t := &asg[k]
 				v32 := iouVals[k]

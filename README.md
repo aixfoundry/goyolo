@@ -35,12 +35,16 @@ cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 cmd/train/       # 训练 CLI：goyolo-train -model v8n -data <yolo 格式> -epochs 50
                  #（v3u/v5nu/v8n/s/m/v9t 单头 + v10n/v26n E2E 双头；flip 增强、
                  # warmup+线性 lr、SGD momentum、checkpoint 续训）
-train/           # 训练栈：v8 系检测损失（TaskAlignedAssigner + BCE/CIoU/DFL/L1，
-                 # gotorch autograd 可微）+ YOLO 格式数据集 + Trainer + 共享门禁 runner
+train/           # 训练栈：全部版本的损失转写（gotorch autograd 可微）+ YOLO 格式
+                 # 数据集 + Trainer + 共享门禁 runner——v8 系 DetectionLoss
+                 #（TaskAlignedAssigner + BCE/CIoU/DFL/L1）、v1/v2 darknet SSE、
+                 # v4 yolo_layer.c CIoU、v6 meituan ComputeLoss（TAL+VFL+GIoU+DFL）、
+                 # v7 ComputeLoss（CIoU + tobj BCE×balance）
 docs/            # 算法图解：每个版本的架构动图（SVG/SMIL），见 docs/README.md
 tools/           # fetch_weights.sh（从 HF 拉取全部权重）、export_weights.py、
                  # eval_map.py、make_v1+v2_weights.py、export_v1+v2+v4+v6+v7_golden.py、
-                 # export_train_gate.py（训练 parity 参考导出，v8 系头通用）
+                 # export_train_gate.py（v8 系训练 parity 导出）、
+                 # export_v6/v7_train_gate.py（钉定头 fp64 训练 parity 导出）
 ```
 
 块与参数命名镜像 ultralytics 检查点（`0.conv.weight`、`22.cv2.0.0.conv.weight`），
@@ -181,6 +185,20 @@ go test ./...
   导出（需 ultralytics >= 8.4 venv），fixture 走 `tools/fetch_weights.sh
   v3train/v5train/v8train/v9train/v10train/v11train/v12train/v26train`。
   默认与 `GOEXPERIMENT=simd` 构建均绿。
+- **训练 parity——历史版本**（v1 / v2 / v4 / v6 / v7，`train/v*_gate_test.go`）：
+  各自损失转写的逐项对比——v1 darknet detection SSE、v2 region SSE、
+  v4 yolo_layer.c（SSE 平面 + CIoU）、v6 meituan ComputeLoss（TAL topk13 +
+  VarifocalLoss + GIoU + DFL）、v7 ComputeLoss（CIoU + tobj BCE×balance）。
+  640² 输入的前向是混沌的 fp32（核噪声逐层复利），因此 v4/v6/v7 采用
+  **钉定头设计**：参考在 Go 侧自己的 detached 头输出上以 float64 计算
+  （`V4_DUMP=1`/`V6_DUMP=1`/`V7_DUMP=1` → exporter `-heads`），loss 分项与
+  loss-only 反传逐元素对比；v6 参考全程 fp64（fp32 混合精度反向与其自身
+  有限差分不一致，已实证）。训练路径的前向由 eval golden 与共享 trainer
+  覆盖，每个门禁附 3 步真实 SGD smoke（loss 值只报告不设门）。v1/v2 前向
+  混沌可控，走完整 step-0 梯度/状态/最终权重门禁。
+  训练步基准（`BenchmarkV8TrainStep320`/`BenchmarkV6TrainStep640`，
+  b.Loop）守护共享热路径：conv 反向样本循环并行化后 v8n 320² 单步
+  5.92→2.54s、v6n 640² 单步 12.83→5.23s（7950X 32 核）。
 
 ### mAP parity（300 张 COCO val 子集，conf=0.001/iou=0.7/max_det=300）
 
