@@ -646,3 +646,22 @@ func NmsSort(dets []goyolo.Det, thresh float64) []goyolo.Det {
 	}
 	return keep
 }
+
+// ForwardTrain returns the three raw IDetect outputs (the per-level
+// (5+classes)·3-channel conv maps, strides 8/16/32 order) for the training
+// loss.
+func (m *Model[T]) ForwardTrain(x *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
+	if _, err := m.Forward(x); err != nil {
+		return nil, err
+	}
+	from := layers[len(layers)-1].from
+	feats := make([]*gotorch.Tensor[T], len(from))
+	for j, src := range from {
+		f, err := m.det[j].Forward(m.Debug[src])
+		if err != nil {
+			return nil, err
+		}
+		feats[j] = f
+	}
+	return feats, nil
+}
