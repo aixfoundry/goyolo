@@ -1,4 +1,16 @@
 github.com/aixfoundry/gotorch v0.4.1-0.20261223113956-0577ff2df657 h1:tYZN++RJj6Z3BEijU8XYsz5h+Kuqalyzm3XXyUZpQQU=
 github.com/aixfoundry/gotorch v0.4.1-0.20261223113956-0577ff2df657/go.mod h1:bTXBkOw/U9sty5fXVxuQrJftk+hxokabXB4ehQT+OVo=
+github.com/aixfoundry/gotorch v0.4.1 h1:YAV8ZG82zdxwsEZIUwCqY9BqGRNiL2WGOTvBiZZ2OxE=
+github.com/aixfoundry/gotorch v0.4.1/go.mod h1:bTXBkOw/U9sty5fXVxuQrJftk+hxokabXB4ehQT+OVo=
+github.com/aixfoundry/gotorch v0.5.0 h1:4QAynhhQYFyqOFj1eVj72qshdAFALcbQ0w/PdEU5b4Y=
+github.com/aixfoundry/gotorch v0.5.0/go.mod h1:VMWqZqRJYgq1l8qVmASApB5wCf3My089JUSKZ+Jmf1U=
+github.com/aixfoundry/gotorch v0.5.1-0.20261223153009-9b1bce79ecb7 h1:NY63xVn8+iySv48XFaZtPnbUixOkUxvkMo1lR8bxCKU=
+github.com/aixfoundry/gotorch v0.5.1-0.20261223153009-9b1bce79ecb7/go.mod h1:VMWqZqRJYgq1l8qVmASApB5wCf3My089JUSKZ+Jmf1U=
+github.com/aixfoundry/gotorch v0.5.1-0.20261223154222-4f1801a22ce4 h1:21zNemd/R/qrv68yMbUGW6PrJMPw3tmdurcfcEv8N2Q=
+github.com/aixfoundry/gotorch v0.5.1-0.20261223154222-4f1801a22ce4/go.mod h1:VMWqZqRJYgq1l8qVmASApB5wCf3My089JUSKZ+Jmf1U=
+github.com/aixfoundry/gotorch v0.5.1-0.20261223155544-e377a5503d3e h1:JbzK8fvcaKC3b6KeMQG9aSCInHeHlpxVrLNCmFBnyDY=
+github.com/aixfoundry/gotorch v0.5.1-0.20261223155544-e377a5503d3e/go.mod h1:VMWqZqRJYgq1l8qVmASApB5wCf3My089JUSKZ+Jmf1U=
+github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
+github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 golang.org/x/image v0.18.0 h1:jGzIakQa/ZXI1I0Fxvaa9W7yP25TqT6cHIHn+6CqvSQ=
 golang.org/x/image v0.18.0/go.mod h1:4yyo5vMFQjVjUcVk4jEQcU9MGy/rulF5WvUILseCM2E=

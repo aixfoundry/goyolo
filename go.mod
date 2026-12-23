@@ -3,6 +3,8 @@ module github.com/aixfoundry/goyolo
 go 1.27
 
 require (
-	github.com/aixfoundry/gotorch v0.4.1-0.20261223113956-0577ff2df657
+	github.com/aixfoundry/gotorch v0.5.1-0.20261223155544-e377a5503d3e
 	golang.org/x/image v0.18.0
 )
+
+require github.com/ebitengine/purego v0.11.3 // indirect
