@@ -4,3 +4,4 @@ testdata/*.weights
 testdata/coco/
 *.jpg.out.json
 __pycache__/
+runs/

@@ -18,6 +18,7 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 
+	"github.com/aixfoundry/goyolo/cmd/internal/reg"
 	"github.com/aixfoundry/goyolo/train"
 )
 
@@ -40,17 +41,17 @@ func main() {
 	warmup := flag.Int("warmup", 2, "warmup iterations")
 	flag.Parse()
 
-	build, ok := train.Registry()[*model]
+	build, ok := reg.Registry()[*model]
 	if !ok {
 		panic(fmt.Errorf("unknown model %q", *model))
 	}
 	w := *weights
 	if w == "" {
-		w = train.DefaultWeights(*model)
+		w = reg.DefaultWeights(*model)
 	}
 	k := *nc
 	if k == 0 {
-		k = train.DefaultNC(*model)
+		k = reg.DefaultNC(*model)
 	}
 	b, err := build(k, w)
 	if err != nil {

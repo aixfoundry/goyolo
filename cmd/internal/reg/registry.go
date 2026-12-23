@@ -1,4 +1,4 @@
-package train
+package reg
 
 import (
 	"iter"
@@ -8,6 +8,7 @@ import (
 	"github.com/aixfoundry/gotorch/optim"
 
 	"github.com/aixfoundry/goyolo"
+	"github.com/aixfoundry/goyolo/train"
 
 	v1 "github.com/aixfoundry/goyolo/v1"
 	v10 "github.com/aixfoundry/goyolo/v10"
@@ -28,6 +29,13 @@ import (
 // 共享训练装配注册表：cmd/train 与 cmd/bench 共用。每个版本的训练签名
 // 不同（darknet Forward raw / v4 三头 raws / v6 cls+distri / v7 255ch 头
 // 数组 / v8 系 box+cls+shapes），各自由闭包适配成统一 Stepper。
+
+// Type aliases to the shared training stack.
+type (
+	Trainable = train.Trainable
+	Stepper   = train.Stepper
+	Target    = train.Target
+)
 
 // Build is one version's training wiring: model, batch stepper and the
 // pieces the resume path needs.
@@ -91,7 +99,7 @@ func v1Build(nc int) func(weights string) (Build, error) {
 		if err := v1.LoadV1Weights(m, weights); err != nil {
 			return Build{}, err
 		}
-		l := NewV1Loss(3)
+		l := train.NewV1Loss(3)
 		l.Classes = nc
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			raw, ferr := m.Forward(x)
@@ -113,7 +121,7 @@ func v2Build(nc int) func(weights string) (Build, error) {
 		if err := v2.LoadV2Weights(m, weights); err != nil {
 			return Build{}, err
 		}
-		l := NewV2Loss()
+		l := train.NewV2Loss()
 		l.Classes = nc
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			raw, ferr := m.Forward(x)
@@ -136,7 +144,7 @@ func v4Build(nc int) func(weights string) (Build, error) {
 			return Build{}, err
 		}
 		anchors := []float64{12, 16, 19, 36, 40, 28, 36, 75, 76, 55, 72, 146, 142, 110, 192, 243, 459, 401}
-		loss := NewV4Loss([]V4HeadSpec{
+		loss := train.NewV4Loss([]train.V4HeadSpec{
 			{Mask: []int{0, 1, 2}, Anchors: anchors, LW: 76, LH: 76, ScaleXY: 1.2, Classes: nc},
 			{Mask: []int{3, 4, 5}, Anchors: anchors, LW: 38, LH: 38, ScaleXY: 1.1, Classes: nc},
 			{Mask: []int{6, 7, 8}, Anchors: anchors, LW: 19, LH: 19, ScaleXY: 1.05, Classes: nc},
@@ -158,7 +166,7 @@ func v6Build(nc int) func(weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewV6Loss(nc, 640, 640)
+		loss := train.NewV6Loss(nc, 640, 640)
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			cl, di, ferr := m.ForwardTrain(x)
 			if ferr != nil {
@@ -181,7 +189,7 @@ func v7Build(nc int) func(weights string) (Build, error) {
 			{{2.25, 4.6875}, {4.75, 3.4375}, {4.5, 9.125}},
 			{{4.4375, 3.4375}, {6.0, 7.59375}, {14.34375, 12.53125}},
 		}
-		loss := NewV7Loss(anchors, nc, 640, 640)
+		loss := train.NewV7Loss(anchors, nc, 640, 640)
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			hd, ferr := m.ForwardTrain(x)
 			if ferr != nil {
@@ -199,7 +207,7 @@ func v8Build(size string) func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -217,7 +225,7 @@ func v5Build(size string) func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -235,7 +243,7 @@ func v3Build() func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -260,7 +268,7 @@ func v9Build() func(nc int, weights string) (Build, error) {
 		if err := m.LoadWeights(st); err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -278,7 +286,7 @@ func v11Build(size string) func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -296,7 +304,7 @@ func v12Build(size string) func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -314,7 +322,7 @@ func v13Build(size string) func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		loss := NewDetectionLoss(nc, 16, []int{8, 16, 32})
+		loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 		step := func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 			box, cls, shapes, err := m.ForwardTrain(x)
 			if err != nil {
@@ -329,8 +337,8 @@ func v13Build(size string) func(nc int, weights string) (Build, error) {
 // e2eStep wraps ForwardTrainDual with the E2ELoss sum: one2many ×0.8 plus
 // one2one ×0.2 (the one2one branch runs on detached features).
 func e2eStep(m e2eModel, nc, regMax int) Stepper {
-	om := NewDetectionLoss(nc, regMax, []int{8, 16, 32})
-	oo := NewDetectionLoss(nc, regMax, []int{8, 16, 32})
+	om := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
+	oo := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	oo.SetTopk(7, 1)
 	return func(x *gotorch.Tensor[float32], batches [][]Target) ([3]float64, *gotorch.Tensor[float32], error) {
 		box, cls, box2, cls2, shapes, err := m.ForwardTrainDual(x)

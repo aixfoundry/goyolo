@@ -10,7 +10,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/gpu"
 
-	"github.com/aixfoundry/goyolo/train"
+	"github.com/aixfoundry/goyolo/cmd/internal/reg"
 )
 
 // inferrer is the unified inference surface (all version Models expose it).
@@ -21,12 +21,12 @@ type inferrer interface {
 func main() {
 	model := flag.String("model", "v8n", "registry key")
 	flag.Parse()
-	build, ok := train.Registry()[*model]
+	build, ok := reg.Registry()[*model]
 	if !ok {
 		panic(fmt.Errorf("unknown model %q", *model))
 	}
-	w := train.DefaultWeights(*model)
-	b, err := build(train.DefaultNC(*model), w)
+	w := reg.DefaultWeights(*model)
+	b, err := build(reg.DefaultNC(*model), w)
 	if err != nil {
 		panic(err)
 	}
