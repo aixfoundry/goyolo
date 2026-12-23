@@ -160,3 +160,74 @@ balance = [4.0, 1.0, 0.4]（3 头）; autobalance False; ssi 0
   钉定头设计（v4 模式：V7_DUMP → exporter -heads → 精确 loss/反传对比）
   需先实测混沌幅度再定（先试 RunGate 式端到端，不行再钉头）
 - CIoU 已有 gotorch 实现（train/loss.go 的 v8 路径用）✓
+
+## v6（meituan YOLOv6）ComputeLoss 转写参考
+
+### 架构事实（released yolov6n.pt）
+- ckpt 的 detect 是 **distill_ns 头**（effidehead_distill_ns.py，类名也叫 Detect）：
+  stems/cls_convs/cls_preds/reg_convs/**reg_preds_dist(68ch)**/**reg_preds(4ch)**
+  双 reg 分支 + proj_conv(17→1)。deploy/eval 走 reg_preds（ltrb 直接回归）；
+  训练 loss 吃 **reg_preds_dist**（DFL 分布）——两条分支联合训练
+- RepVGG 融合数学恒等 → 训练 loss 转写直接跑 fused 权重（v7 经验复用）
+- 注意 export_v6_golden.py 的 sys.path 是旧路径 meituan-YOLOv6，实际仓库在
+  github.com/meituan/YOLOv6；wrapper 的 PYTHONPATH 会覆盖外部环境变量，
+  用 sys.path.insert
+
+### ComputeLoss（models/losses/loss.py）默认路径（门禁采用的配置）
+- use_dfl=True, reg_max=16（proj = linspace(0,16,17)）、iou_type='giou'、
+  warmup_epoch=0 → **永远走 formal TAL**（ATSS 不参与）；注意 configs/yolov6n.py
+  的 siou/no-dfl 与该 ckpt 不符（ckpt use_dfl=True 有 proj_conv），门禁按
+  ComputeLoss 构造默认转写
+- 输出：pred_scores = **sigmoid 后概率** [B,A,80]；pred_distri = raw logits
+  [B,A,68]（4 ltrb × 17 bins）；loss 内部不再 sigmoid cls（与 v8 的
+  BCEWithLogits 不同——v6 用 **BCE on probs**，gotorch BceLoss）
+- bbox_decode: softmax(bins)·proj → ltrb → dist2bbox(xyxy, anchor_points_s =
+  anchor_points/stride) → grid 单位 xyxy
+- generate_anchors 训练模式 anchor_points = (arange+0.5)·stride，行主序
+  h·w、level 顺序 8/16/32；TAL 只用 anchor_points（ATSS 才用 anchor 框）
+
+### TAL（tal_assigner.py，topk 13, alpha 1.0, beta 6.0）
+- align = score^1.0 × iou^6.0（iou_calculator eps 1e-9）
+- 与 ultralytics v8 TAL 的关键差异：**无 soft-label 归一化**——v6 get_targets
+  的 target_scores 是纯 one-hot 0/1（v8 会 norm_align × pos_overlaps）
+- select_candidates_in_gts（anchor 中心在 gt 内，eps 1e-9）+ per-gt topk13 +
+  冲突按最高 IoU 归属（select_highest_overlaps）
+- padding gt 的 cls=-1，fg 外 label=NC(80)
+
+### loss 项
+- VFL: weight = 0.75·p²·(1−label) + tgt·label；loss = Σ BCE(p, tgt)·weight；
+  **除以 tsSum 仅当 tsSum > 1**（tsSum = Σ tgt = P，one-hot 下）
+- BboxLoss（xyxy，eps 1e-10 落在 h1/h2/union/c_area）：GIoU = iou −
+  (c_area−union)/c_area；bbox_weight = tgt.sum(-1)（=1）；Σ·w / tsSum
+- DFL: bbox2dist(anchor_points_s, tgt_grid_xyxy, 16) clip(0, 15.99)；两 bin CE
+  （= −log_softmax gather）× wl/wr；mean(-1)·w / tsSum
+- total = 2.5·iou + 0.5·dfl + 1.0·cls；**不乘 bs**（loss.py 无 ×bs；v8 是乘的）
+
+### 门禁（train/v6_gate_test.go + tools/export_v6_train_gate.py）
+- 钉定头：dump cls[2,8400,80] + dist[2,8400,68]（V6_DUMP=1）→ exporter -heads
+  fp64 全程（v7 教训）；**exporter 需先无参跑一次只写 gate_input（随机输入），
+  再 V6_DUMP 用同一输入 dump**，否则 dump 的头与 golden 输入错位
+- ForwardTrain 必须走图内 Reshape/Transpose/Cat 拼 [B,A,C]——用 Data() 拷贝
+  再 New() 会切断 autograd 图（phase2 断图的根因）
+- gotorch bug（v6 期间发现，commit 7abc891）：七个逐元素 loss backward 在
+  ReduceNone 下用标量 seed=1 丢弃上游梯度——BCE(probs) 图内乘 weight 时
+  VFL 梯度整体错；seedAt helper 逐元素取上游，weight 参数路径一直是对的
+
+### CLI
+- v6 未进 cmd/train registry（与 v1/v2/v4/v7 一致，gate-only）
+
+### gotorch 全局态与测试并行（进程级并行的依据）
+- gotorch autograd 有三个包级全局（autograd.go，注释明说 single-goroutine
+  by design）：`gradMode`（NoGrad 翻转）、`inBackward`/`createGraph`
+  （Backward 引擎深度计数）。它们是 torch thread-local 的全局对应物——
+  **同一进程内并行建图/反传会互相踩**：
+  - A 测试 Backward 活跃（inBackward=1, createGraph=false）时，B 测试的
+    forward record 被判为"backward 内不建图"→ B 的输出 no grad_fn →
+    backward 报 "does not require grad"（并行门禁实测，全部 gate 同一症状）
+  - EMA 的 no_grad copy 窗口同理踩掉并发的 forward 建图
+- **结论**：门禁并行只能用进程级（多个 `go test -run ^TestX$` 进程），
+  `t.Parallel()` 在 train 包不可用（已实测两轮全部断图）；trainer 在
+  单 goroutine 内串行使用，不受影响
+- 需要对 requires-grad leaf 做 in-place 写（EMA swap）时用
+  `gotorch.CopyFrom`（_copy_from 内部件：同形状、无守卫、无图），不要用
+  NoGrad+CopyInplace（会翻全局 gradMode）

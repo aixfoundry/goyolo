@@ -769,6 +769,136 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	return any(out).(*gotorch.Tensor[T]), nil
 }
 
+// ForwardTrain returns the raw training head outputs: the class logits
+// [B, A, 80] (pre-sigmoid, A = 8400 anchors in level order 8/16/32) and the
+// reg_preds_dist distribution logits [B, A, 68] (4 ltrb × 17 bins), exactly
+// what ComputeLoss consumes (the deployed Forward decodes via reg_preds
+// instead; the two reg branches are trained jointly in the distill_ns head).
+func (m *Model[T]) ForwardTrain(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], *gotorch.Tensor[T], error) {
+	b1, err := m.bStem.Forward(x)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage stem: %w", err)
+	}
+	b2, err := m.bEr2.Forward(b1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage ER2: %w", err)
+	}
+	b3, err := m.bEr3.Forward(b2)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage ER3: %w", err)
+	}
+	b4, err := m.bEr4.Forward(b3)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage ER4: %w", err)
+	}
+	b5, err := m.bEr5.Forward(b4)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage ER5: %w", err)
+	}
+	n0, err := m.nRed0.Forward(b5)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage red0: %w", err)
+	}
+	bf0, err := m.nBf0.Forward(n0, b4, b3)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage bf0: %w", err)
+	}
+	f0, err := m.nRp4.Forward(bf0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage rp4: %w", err)
+	}
+	n1, err := m.nRed1.Forward(f0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage red1: %w", err)
+	}
+	bf1, err := m.nBf1.Forward(n1, b3, b2)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage bf1: %w", err)
+	}
+	p2, err := m.nRp3.Forward(bf1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage rp3: %w", err)
+	}
+	d1, err := m.nDs2.Forward(p2)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage ds2: %w", err)
+	}
+	c1, err := d1.Cat([]*gotorch.Tensor[T]{n1}, 1)
+	if err != nil {
+		return nil, nil, err
+	}
+	p1, err := m.nRn3.Forward(c1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage rn3: %w", err)
+	}
+	d0, err := m.nDs1.Forward(p1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage ds1: %w", err)
+	}
+	c0, err := d0.Cat([]*gotorch.Tensor[T]{n0}, 1)
+	if err != nil {
+		return nil, nil, err
+	}
+	p0, err := m.nRn4.Forward(c0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("goyolo/v6: stage rn4: %w", err)
+	}
+	feats := []*gotorch.Tensor[T]{p2, p1, p0}
+	var clsParts, disParts []*gotorch.Tensor[T]
+	for lvl, f := range feats {
+		s, err := m.hStems.stages[lvl].Forward(f)
+		if err != nil {
+			return nil, nil, fmt.Errorf("goyolo/v6: stems.%d: %w", lvl, err)
+		}
+		clf, err := m.hClsC.stages[lvl].Forward(s)
+		if err != nil {
+			return nil, nil, fmt.Errorf("goyolo/v6: cls_convs.%d: %w", lvl, err)
+		}
+		cls, err := m.hClsP.stages[lvl].Forward(clf)
+		if err != nil {
+			return nil, nil, fmt.Errorf("goyolo/v6: cls_preds.%d: %w", lvl, err)
+		}
+		regf, err := m.hRegC.stages[lvl].Forward(s)
+		if err != nil {
+			return nil, nil, fmt.Errorf("goyolo/v6: reg_convs.%d: %w", lvl, err)
+		}
+		dis, err := m.hRegD.stages[lvl].Forward(regf)
+		if err != nil {
+			return nil, nil, fmt.Errorf("goyolo/v6: reg_preds_dist.%d: %w", lvl, err)
+		}
+		sd := dis.Shape()
+		l := sd[2] * sd[3]
+		// flatten(2).permute(0, 2, 1) inside the graph
+		clf2, err := cls.Reshape(sd[0], 80, l)
+		if err != nil {
+			return nil, nil, err
+		}
+		clfT, err := clf2.Transpose(1, 2)
+		if err != nil {
+			return nil, nil, err
+		}
+		dis2, err := dis.Reshape(sd[0], 68, l)
+		if err != nil {
+			return nil, nil, err
+		}
+		disT, err := dis2.Transpose(1, 2)
+		if err != nil {
+			return nil, nil, err
+		}
+		clsParts = append(clsParts, clfT.Contiguous())
+		disParts = append(disParts, disT.Contiguous())
+	}
+	clsOut, err := clsParts[0].Cat(clsParts[1:], 1)
+	if err != nil {
+		return nil, nil, err
+	}
+	disOut, err := disParts[0].Cat(disParts[1:], 1)
+	if err != nil {
+		return nil, nil, err
+	}
+	return any(clsOut).(*gotorch.Tensor[T]), any(disOut).(*gotorch.Tensor[T]), nil
+}
+
 // LoadWeights copies an exported deployed state into the model by name.
 func (m *Model[T]) LoadWeights(st map[string]any) error {
 	return goyolo.LoadStateTensors(&m.Module, st)

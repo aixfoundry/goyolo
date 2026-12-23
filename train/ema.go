@@ -94,10 +94,13 @@ func (e *EMA) Restore(m Trainable) error {
 	return nil
 }
 
-// copyUnderNoGrad performs an in-place copy with grad mode disabled (the
-// torch ema copy_ idiom).
+// copyUnderNoGrad writes src into a (possibly requires-grad) leaf without
+// the in-place guard — same shape, no graph, no grad bookkeeping
+// (gotorch.CopyFrom is the _copy_from internal). Deliberately NOT
+// gotorch.NoGrad+CopyInplace: gradMode is a package-global,
+// single-goroutine flag, and toggling it would sever graphs built
+// concurrently by parallel gates or trainer goroutines.
 func copyUnderNoGrad(dst, src *gotorch.Tensor[float32]) error {
-	var cerr error
-	gotorch.NoGrad(func() any { _, cerr = dst.CopyInplace(src); return nil })
-	return cerr
+	_, err := gotorch.CopyFrom(dst, src)
+	return err
 }
