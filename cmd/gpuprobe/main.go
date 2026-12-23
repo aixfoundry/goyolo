@@ -1,5 +1,5 @@
-// gpuprobe: v8n 推理的 GPU 路径可行性探针——参数/输入全部驻留，
-// 计时 5 次前向。用法：go run ./cmd/gpuprobe -weights testdata/yolov8n.safetensors
+// gpuprobe: 全版本 GPU 推理可行性探针——参数/输入驻留后各跑一次前向。
+// 用法：go run ./cmd/gpuprobe -model v8n [-weights …]
 package main
 
 import (
@@ -9,32 +9,35 @@ import (
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/gpu"
-	"github.com/aixfoundry/goyolo/v8"
+
+	"github.com/aixfoundry/goyolo/train"
 )
 
+// inferrer is the unified inference surface (all version Models expose it).
+type inferrer interface {
+	Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+}
+
 func main() {
-	w := flag.String("weights", "testdata/yolov8n.safetensors", "")
+	model := flag.String("model", "v8n", "registry key")
 	flag.Parse()
-	m, err := v8.Load[float32]("n", 80, *w)
+	build, ok := train.Registry()[*model]
+	if !ok {
+		panic(fmt.Errorf("unknown model %q", *model))
+	}
+	w := train.DefaultWeights(*model)
+	b, err := build(train.DefaultNC(*model), w)
 	if err != nil {
 		panic(err)
 	}
-	m.Train(false)
-	if err := gpu.SwapParamsResident(&m.Module); err != nil {
+	if b.Imgsz == 0 {
+		b.Imgsz = 640 // v8-family default
+	}
+	b.M.Train(false)
+	if err := gpu.SwapParamsResident(b.Root); err != nil {
 		panic(err)
 	}
-	n, res := 0, 0
-	miss := ""
-	for name, p := range m.Parameters() {
-		n++
-		if p.Impl.Dev != nil {
-			res++
-		} else if len(miss) < 80 {
-			miss += name + " "
-		}
-	}
-	fmt.Println("params:", n, "resident:", res, "miss:", miss)
-	xh, err := gotorch.New(make([]float32, 1*3*640*640), 1, 3, 640, 640)
+	xh, err := gotorch.New(make([]float32, 1*3*b.Imgsz*b.Imgsz), 1, 3, b.Imgsz, b.Imgsz)
 	if err != nil {
 		panic(err)
 	}
@@ -42,15 +45,19 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	inf, ok := any(b.M).(inferrer)
+	if !ok {
+		panic(fmt.Errorf("model %q has no Forward", *model))
+	}
 	for i := range 2 {
-		if _, err = m.Forward(x); err != nil {
+		if _, err = inf.Forward(x); err != nil {
 			panic(fmt.Errorf("forward %d: %w", i, err))
 		}
 	}
-	fmt.Println("GPU forward OK — timing 5")
-	for i := range 5 {
+	fmt.Printf("GPU forward OK — timing 3 (%s @%d)\n", *model, b.Imgsz)
+	for i := range 3 {
 		t0 := time.Now()
-		if _, err = m.Forward(x); err != nil {
+		if _, err = inf.Forward(x); err != nil {
 			panic(err)
 		}
 		fmt.Printf("iter %d: %v\n", i, time.Since(t0))

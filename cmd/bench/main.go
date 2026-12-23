@@ -1,12 +1,14 @@
-// goyolo-bench: 训练/推理单步计时基准（gotorch CPU 路径；simd 构建经
-// GOEXPERIMENT=simd 重编译测得）。
+// goyolo-bench: 全版本训练/推理单步计时基准（gotorch CPU 路径；simd 构建
+// 经 GOEXPERIMENT=simd 重编译测得；GPU 路径见 cmd/gpuprobe）。
 //
 //	推理：go run ./cmd/bench -mode infer -model v8n -weights testdata/yolov8n.safetensors
 //	训练：go run ./cmd/bench -mode train -model v8n -weights testdata/yolov8n.safetensors
 //
-// 训练步 = forward + loss + backward + SGD step，与 PyTorch 对照脚本
-// （tools/bench_torch.py）的 forward + loss + backward + SGD 一一对应，
-// 双方共用同一固定输入与目标（种子固定，非随机流）。
+// 训练步 = forward + loss + backward + SGD step（lr .01, momentum .937,
+// wd 5e-4），与 PyTorch 对照脚本 tools/bench_torch.py 一一对应，双方共用
+// 同一固定输入与目标（种子固定）。推理 = 纯前向。
+//
+// -imgsz 0 = 各版本原生训练尺寸（v1 448 / v2 416 / v4 608 / 其余 640）。
 package main
 
 import (
@@ -15,64 +17,89 @@ import (
 	"time"
 
 	"github.com/aixfoundry/gotorch"
-	"github.com/aixfoundry/gotorch/optim"
 
 	"github.com/aixfoundry/goyolo/train"
-	"github.com/aixfoundry/goyolo/v8"
 )
+
+// inferrer is the unified inference surface: every version's Model exposes
+// Forward(x) → raw head output ([1, 8400, 85] for v3-v26, darknet grids for
+// v1/v2/v4).
+type inferrer interface {
+	Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+}
 
 func main() {
 	mode := flag.String("mode", "infer", "infer | train")
-	size := flag.String("size", "n", "model size letter (n/s/m)")
-	weights := flag.String("weights", "testdata/yolov8n.safetensors", "")
+	model := flag.String("model", "v8n", "v1..v13, v26 (sizes: v8s/m, v5nu, v3u, v9t …)")
+	// sized families (v8s/m, v5n, …) are separate registry keys — no size arg
+	nc := flag.Int("nc", 0, "class count (0 = checkpoint default: 80 COCO / 20 VOC)")
+	weights := flag.String("weights", "", "checkpoint (empty = testdata default)")
 	batch := flag.Int("batch", 4, "batch size")
-	imgsz := flag.Int("imgsz", 320, "input size")
+	imgsz := flag.Int("imgsz", 0, "input size (0 = version native)")
 	iters := flag.Int("iters", 10, "timed iterations")
 	warmup := flag.Int("warmup", 2, "warmup iterations")
 	flag.Parse()
 
-	m, err := v8.Load[float32](*size, 80, *weights)
+	build, ok := train.Registry()[*model]
+	if !ok {
+		panic(fmt.Errorf("unknown model %q", *model))
+	}
+	w := *weights
+	if w == "" {
+		w = train.DefaultWeights(*model)
+	}
+	k := *nc
+	if k == 0 {
+		k = train.DefaultNC(*model)
+	}
+	b, err := build(k, w)
 	if err != nil {
 		panic(err)
 	}
-	if err := train.EnableGrad(m); err != nil {
-		panic(err)
+	if *imgsz == 0 {
+		*imgsz = b.Imgsz
+		if *imgsz == 0 {
+			*imgsz = 640
+		}
 	}
-	m.Train(true)
 	x, err := gotorch.New(make([]float32, *batch*3*(*imgsz)*(*imgsz)), *batch, 3, *imgsz, *imgsz)
 	if err != nil {
 		panic(err)
 	}
 	batches := make([][]train.Target, *batch)
-	for b := range *batch {
-		batches[b] = []train.Target{
+	for bI := range *batch {
+		batches[bI] = []train.Target{
 			{Cls: 5, X: 0.35, Y: 0.35, W: 0.25, H: 0.25},
 			{Cls: 0, X: 0.72, Y: 0.62, W: 0.3, H: 0.3},
 		}
 	}
-	loss := train.NewDetectionLoss(80, 16, []int{8, 16, 32})
-	var params []*gotorch.Tensor[float32]
-	for _, p := range m.Parameters() {
-		params = append(params, p)
+
+	if *mode == "train" {
+		// Load/LoadWeights leave parameters grad-free (inference); the
+		// training step needs leaves on the graph.
+		if err := train.EnableGrad(b.M); err != nil {
+			panic(err)
+		}
+		b.M.Train(true)
 	}
-	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937), optim.WithWeightDecay(0.0005))
 
 	step := func() error {
 		if *mode == "infer" {
-			_, err := m.Forward(x)
+			inf, ok := any(b.M).(inferrer)
+			if !ok {
+				return fmt.Errorf("model %q has no Forward", *model)
+			}
+			_, err := inf.Forward(x)
 			return err
 		}
-		box, cls, shapes, ferr := m.ForwardTrain(x)
-		if ferr != nil {
-			return ferr
+		_, total, err := b.Step(x, batches)
+		if err != nil {
+			return err
 		}
-		_, total, lerr := loss.Loss(box, cls, shapes, batches)
-		if lerr != nil {
-			return lerr
+		if err := total.Backward(nil); err != nil {
+			return err
 		}
-		if berr := total.Backward(nil); berr != nil {
-			return berr
-		}
+		opt := b.Opt()
 		opt.Step(nil)
 		opt.ZeroGrad()
 		return nil
@@ -95,6 +122,6 @@ func main() {
 			best = d
 		}
 	}
-	fmt.Printf("mode=%s model=v8%s imgsz=%d batch=%d mean=%v best=%v iters=%d\n",
-		*mode, *size, *imgsz, *batch, total/time.Duration(*iters), best, *iters)
+	fmt.Printf("mode=%s model=%s imgsz=%d batch=%d mean=%v best=%v iters=%d\n",
+		*mode, *model, *imgsz, *batch, total/time.Duration(*iters), best, *iters)
 }
