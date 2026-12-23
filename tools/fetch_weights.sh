@@ -35,6 +35,11 @@ declare -A FILES=(
   [v3train]="train/yolov3u_train_gate.safetensors|train/yolov3u_train_init.safetensors|train/yolov3u_train_step0.safetensors|train/yolov3u_train_grads.safetensors|train/yolov3u_train_grads1.safetensors|train/yolov3u_train_grads2.safetensors|train/yolov3u_head_grads.safetensors"
   [v9train]="train/yolov9t_train_gate.safetensors|train/yolov9t_train_init.safetensors|train/yolov9t_train_step0.safetensors|train/yolov9t_train_grads.safetensors|train/yolov9t_train_grads1.safetensors|train/yolov9t_train_grads2.safetensors|train/yolov9t_head_grads.safetensors"
   [v26train]="train/yolo26n_train_gate.safetensors|train/yolo26n_train_init.safetensors|train/yolo26n_train_step0.safetensors|train/yolo26n_train_grads.safetensors|train/yolo26n_train_grads1.safetensors|train/yolo26n_train_grads2.safetensors|train/yolo26n_head_grads.safetensors"
+  [v1train]="train/yolov1_train_gate.safetensors|train/yolov1_train_golden.json|train/yolov1_train_grads.safetensors|train/yolov1_train_step0.safetensors|train/yolov1_head_grads.safetensors"
+  [v2train]="train/yolov2_train_gate.safetensors|train/yolov2_train_golden.json|train/yolov2_train_grads.safetensors|train/yolov2_train_step0.safetensors|train/yolov2_head_grads.safetensors"
+  [v4train]="train/yolov4_train_gate.safetensors|train/yolov4_train_golden.json|train/yolov4_train_grads.safetensors|train/yolov4_train_step0.safetensors|train/yolov4_head_grads.safetensors"
+  [v6train]="train/yolov6_train_golden.json|train/yolov6_head_grads.safetensors|train/yolov6_train_gate.safetensors"
+  [v7train]="train/yolov7_train_golden.json|train/yolov7_head_grads.safetensors|train/yolov7_train_gate.safetensors"
   [v9]="v9/yolov9t.safetensors testdata/yolov9t.safetensors"
   [v10]="v10/yolov10n.safetensors testdata/yolov10n.safetensors"
   [v11]="v11/yolo11n.safetensors testdata/yolo11n.safetensors"
@@ -45,13 +50,13 @@ declare -A FILES=(
 
 wanted=("$@")
 if [ ${#wanted[@]} -eq 0 ]; then
-  wanted=(v1 v2 v3 v4 v5 v6 v7 v8train v8 v9train v9 v10train v10 v11train v11 v12train v12 v13 v3train v5train v26train v26)
+  wanted=(v1 v2 v3 v4 v5 v6 v7 v8train v8 v9train v9 v10train v10 v11train v11 v12train v12 v13 v3train v5train v26train v26 v1train v2train v4train v6train v7train)
 fi
 
 for v in "${wanted[@]}"; do
   pair=${FILES[$v]:-}
   if [ -z "$pair" ]; then
-    echo "unknown version: $v (expected v1..v13, v26, v3train/v5train/v8train/v9train/v10train/v11train/v12train/v26train)" >&2
+    echo "unknown version: $v (expected v1..v13, v26, v1train/v2train/v3train/v4train/v5train/v6train/v7train/v8train/v9train/v10train/v11train/v12train/v26train)" >&2
     exit 1
   fi
   IFS='|' read -ra remotes <<< "$pair"
