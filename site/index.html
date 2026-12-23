@@ -41,7 +41,7 @@
         与参考实现的检测逐框配对；权重一键从 Hugging Face 拉取。</p>
         <div class="install rise r5" role="group" aria-label="Install">
           <span class="prompt" aria-hidden="true">$</span>
-          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.4.0</code>
+          <code>go install github.com/aixfoundry/goyolo/cmd/yolo@v0.3.1</code>
         </div>
         <p class="micro rise r5">需要 Go 1.27+；权重用 tools/fetch_weights.sh 下载（支持 HF_ENDPOINT 镜像）。</p>
         <div class="cta rise r6">
@@ -93,7 +93,7 @@ inference: 1.2s  detections: 5
       <p class="kicker">Quick start</p>
       <h2>三步跑起来</h2>
       <pre class="term"><span class="c"># 1) 安装 CLI</span>
-go install github.com/aixfoundry/goyolo/cmd/yolo@v0.4.0
+go install github.com/aixfoundry/goyolo/cmd/yolo@v0.3.1
 
 <span class="c"># 2) 下载权重（国内可 export HF_ENDPOINT=https://hf-mirror.com 免代理）</span>
 goyolo/tools/fetch_weights.sh v7          <span class="c"># 或全部：fetch_weights.sh</span>
