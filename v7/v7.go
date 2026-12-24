@@ -183,10 +183,11 @@ func (f forwarderConv[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], err
 // Model is a built v7 network.
 type Model[T gotorch.DType] struct {
 	nn.Module[T]
-	mods  []forwarder[T]
-	chs   []int
-	det   [3]*nn.Conv2d[T]
-	Debug []*gotorch.Tensor[T] // per-row outputs, populated by Forward
+	mods    []forwarder[T]
+	chs     []int
+	det     [3]*nn.Conv2d[T]
+	Debug   []*gotorch.Tensor[T] // per-row outputs, populated by Forward
+	rawDims [][]int              // per-level [h, w] of the last ForwardRaw
 }
 
 // New builds the architecture (no weights).
@@ -432,7 +433,26 @@ func (r *repConv[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 // Forward runs the layer graph; returns the [1, 25200, 85] detection rows
 // (level-major, then anchor, then grid j/i; xywh net pixels, obj, sigmoid
 // class probabilities). Per-row outputs land in m.Debug.
+// Forward runs the deployed network and returns the [1, 8400, 85] decoded
+// detection rows (xywh net pixels, objectness, class probabilities).
 func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	raw, err := m.ForwardRaw(x)
+	if err != nil {
+		return nil, err
+	}
+	return m.decodeRows255(raw)
+}
+
+// ForwardRaw runs the deployed network through the Detect heads and returns
+// the packed raw predictions [1, 255, A] — 3 anchors × (5+nc) channels per
+// level block, level spatial flattened, blocks in 8/16/32 order. Pure
+// tensor ops end-to-end — safe on device-resident inputs; decode is the
+// caller's job (Forward / DecodeRaw).
+func (m *Model[T]) ForwardRaw(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	return m.forward(x, true)
+}
+
+func (m *Model[T]) forward(x *gotorch.Tensor[T], raw bool) (*gotorch.Tensor[T], error) {
 	outs := make([]*gotorch.Tensor[T], len(layers))
 	var err error
 	cur := x
@@ -477,8 +497,25 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 					return nil, err
 				}
 			}
-			if cur, err = m.decode(cur, detectFrom, feats); err != nil {
-				return nil, err
+			if raw {
+				// flatten each level to [1, 255, h*w] — the decode below
+				// (and DecodeRows) already walks this channel-major layout
+				flat := make([]*gotorch.Tensor[T], len(feats))
+				m.rawDims = make([][]int, len(feats))
+				for j, f := range feats {
+					sd := f.Shape()
+					m.rawDims[j] = []int{sd[2], sd[3]}
+					if flat[j], err = f.View(sd[0], sd[1], sd[2]*sd[3]); err != nil {
+						return nil, err
+					}
+				}
+				if cur, err = flat[0].Cat(flat[1:], 2); err != nil {
+					return nil, err
+				}
+			} else {
+				if cur, err = m.decode(cur, detectFrom, feats); err != nil {
+					return nil, err
+				}
 			}
 			outs[i] = cur
 			m.Debug = append(m.Debug, cur)
@@ -533,6 +570,74 @@ func (m *Model[T]) decode(cur *gotorch.Tensor[T], from []int, outs []*gotorch.Te
 		return nil, err
 	}
 	return any(out).(*gotorch.Tensor[T]), nil
+}
+
+// decodeRows255 turns the packed raw predictions ([1,255,A], ForwardRaw
+// output) into the [1, 8400, 85] detection rows — the same sigmoid/center/
+// anchor transforms as decode, reading the channel-major packed layout.
+func (m *Model[T]) decodeRows255(raw *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	rows := make([]float32, rowsN*nCols)
+	sd := raw.Shape()
+	A := sd[2]
+	d := raw.Data()
+	if m.rawDims == nil {
+		return nil, fmt.Errorf("goyolo/v7: decode before ForwardRaw")
+	}
+	off := 0
+	batchOff := 0
+	if sd[0] != 1 {
+		// 推理解码按 batch 1 语义（batch>1 的 Forward 输出本就被训练门禁
+		// 丢弃）；只解 batch 0
+		batchOff = 255 * A
+	}
+	cellBase := 0 // 纯 cells 基址（锚点折叠在通道维，不占 A 维）
+	for lvl, stride := range strides {
+		dim := m.rawDims[lvl]
+		h, w := dim[0], dim[1]
+		base := cellBase
+		cellBase += h * w
+		for n := range 3 {
+			aw, ah := anchors[lvl][n][0], anchors[lvl][n][1]
+			for j := range h {
+				for i := range w {
+					idx := func(a int) int { return batchOff + (n*(5+nClss)+a)*A + base + j*w + i }
+					row := rows[off*nCols : (off+1)*nCols]
+					sx := 1/(1+math.Exp(-atof64(d[idx(0)])))*2 - 0.5
+					sy := 1/(1+math.Exp(-atof64(d[idx(1)])))*2 - 0.5
+					sw := 1 / (1 + math.Exp(-atof64(d[idx(2)])))
+					sh := 1 / (1 + math.Exp(-atof64(d[idx(3)])))
+					row[0] = float32((sx + float64(i)) * float64(stride))
+					row[1] = float32((sy + float64(j)) * float64(stride))
+					// the runtime anchor_grid carries the yaml anchors in
+					// net pixels (the registered buffers are divided by stride)
+					row[2] = float32(sw * sw * 4 * aw * float64(stride))
+					row[3] = float32(sh * sh * 4 * ah * float64(stride))
+					row[4] = float32(1 / (1 + math.Exp(-atof64(d[idx(4)]))))
+					for c := range nClss {
+						row[5+c] = float32(1 / (1 + math.Exp(-atof64(d[idx(5+c)]))))
+					}
+					off++
+				}
+			}
+		}
+	}
+	out, err := gotorch.New(rows, 1, rowsN, nCols)
+	if err != nil {
+		return nil, err
+	}
+	return any(out).(*gotorch.Tensor[T]), nil
+}
+
+// DecodeRaw decodes packed raw predictions ([1,255,A], ForwardRaw output)
+// into NMS'd detections. Requires the same Model instance that produced
+// raw (it carries the per-level dims).
+func (m *Model[T]) DecodeRaw(raw *gotorch.Tensor[T], confThres, iouThres float64) []goyolo.Det {
+	rows, err := m.decodeRows255(raw)
+	if err != nil {
+		return nil
+	}
+	dets := DecodeRows(rows, confThres)
+	return NmsSort(dets, iouThres)
 }
 
 // atof64 converts a tensor element to float64 without tripping over the

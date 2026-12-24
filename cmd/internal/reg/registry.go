@@ -1,6 +1,7 @@
 package reg
 
 import (
+	"fmt"
 	"iter"
 
 	"github.com/aixfoundry/gotorch"
@@ -415,4 +416,38 @@ func DefaultNC(model string) int {
 		return 20
 	}
 	return 80
+}
+
+// Decode turns a model's Forward output into detections — the per-family
+// dispatch the inference CLIs share. Safetensors-lineage heads emit
+// [1, 4+nc, A] and share PostProcess; v6/v7 decode their packed raw
+// (ForwardRaw output) through the model instance (it carries the per-level
+// dims). The darknet trio (v1/v2/v4) decodes through the legacy letterbox
+// path and is deliberately not covered here.
+func Decode(model string, m any, y *gotorch.Tensor[float32], nc int, conf, iou float64) ([]goyolo.Det, error) {
+	switch model {
+	case "v3u", "v5nu", "v8n", "v8s", "v8m", "v9t", "v10n", "v11n", "v12n", "v13n", "v26n":
+		return goyolo.PostProcess(y, nc, conf, iou, 300)
+	case "v6", "v7":
+		d, ok := m.(interface {
+			DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
+		})
+		if !ok {
+			return nil, fmt.Errorf("reg: %q model does not expose DecodeRaw", model)
+		}
+		return d.DecodeRaw(y, conf, iou), nil
+	}
+	return nil, fmt.Errorf("reg: %q decode unsupported (darknet legacy path)", model)
+}
+
+// ResolveKey maps a CLI -model/-size pair onto a registry key: exact key
+// first, then model+size ("v8"+"n" → "v8n").
+func ResolveKey(model, size string) (string, bool) {
+	if _, ok := Registry()[model]; ok {
+		return model, true
+	}
+	if k := model + size; func() bool { _, ok := Registry()[k]; return ok }() {
+		return k, true
+	}
+	return "", false
 }

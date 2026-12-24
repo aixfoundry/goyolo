@@ -1,7 +1,7 @@
 // Command eval runs a YOLO model over a COCO image subset and writes
 // detections in COCO results format (for mAP evaluation with pycocotools).
 //
-//	go run ./cmd/eval -weights yolov8n.safetensors -model v8 \
+//	go run ./cmd/eval -weights yolov8n.safetensors -model v8n \
 //	  -images testdata/coco/images -anns testdata/coco/instances_val2017.json \
 //	  -out go_dets.json
 package main
@@ -18,10 +18,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 
 	"github.com/aixfoundry/goyolo"
-	"github.com/aixfoundry/goyolo/v11"
-	"github.com/aixfoundry/goyolo/v3"
-	"github.com/aixfoundry/goyolo/v5"
-	"github.com/aixfoundry/goyolo/v8"
+	"github.com/aixfoundry/goyolo/cmd/internal/reg"
 )
 
 // coco91 maps the model's 0..79 classes to COCO category ids
@@ -42,8 +39,8 @@ type cocoResult struct {
 
 func main() {
 	weights := flag.String("weights", "", "safetensors state file")
-	model := flag.String("model", "v8", "v8, v5 or v11")
-	size := flag.String("size", "n", "model size n|s|m|l|x")
+	model := flag.String("model", "v8n", "registry key (v8n, v3u, v5nu, v9t, v10n, v11n, v12n, v13n, v26n, v6, v7)")
+	size := flag.String("size", "n", "model size suffix when -model omits it (v8 -size n)")
 	images := flag.String("images", "", "image directory")
 	anns := flag.String("anns", "", "instances_val2017.json")
 	out := flag.String("out", "go_dets.json", "output COCO results json")
@@ -56,42 +53,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	// v8.Model and v5.Model share the Forward signature; one interface covers both.
-	type forwarder interface {
-		Forward(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+	key, ok := reg.ResolveKey(*model, *size)
+	if !ok {
+		fail(fmt.Errorf("unknown -model %q (darknet v1/v2/v4 evals through the legacy letterbox path and is not supported here)", *model))
 	}
-	var m forwarder
-	switch *model {
-	case "v8":
-		mm, err := v8.Load[float32](*size, 80, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v5":
-		mm, err := v5.Load[float32](*size, 80, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v11":
-		mm, err := v11.Load[float32](*size, 80, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v3":
-		mm, err := v3.Load[float32](*size, 80, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	default:
-		fail(fmt.Errorf("unknown -model %q", *model))
+	build := reg.Registry()[key]
+	b, err := build(80, *weights)
+	if err != nil {
+		fail(err)
+	}
+	b.M.Train(false)
+	m, ok := any(b.M).(interface {
+		Forward(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+	})
+	if !ok {
+		fail(fmt.Errorf("model %q has no Forward", key))
 	}
 
 	annData, err := os.ReadFile(*anns)
@@ -125,7 +101,7 @@ func main() {
 			fail(fmt.Errorf("%s: %w", img.FileName, err))
 		}
 		inferTotal += time.Since(t0)
-		dets, err := goyolo.PostProcess(y, 80, *conf, *iou, 300)
+		dets, err := reg.Decode(key, b.M, y, 80, *conf, *iou)
 		if err != nil {
 			fail(err)
 		}

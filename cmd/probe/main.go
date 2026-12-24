@@ -18,6 +18,7 @@ import (
 	"github.com/aixfoundry/gotorch/nn"
 	"github.com/aixfoundry/gotorch/optim"
 
+	"github.com/aixfoundry/goyolo"
 	"github.com/aixfoundry/goyolo/cmd/internal/reg"
 	"github.com/aixfoundry/goyolo/train"
 )
@@ -81,15 +82,35 @@ func probeInfer(b reg.Build, model string) {
 	if !ok {
 		panic(fmt.Errorf("model %q has no Forward", model))
 	}
+	run := func(x *gotorch.Tensor[float32]) error {
+		// v6/v7: ForwardRaw 驻留安全，解码在宿主（Fetch 后）
+		if ri, ok := any(b.M).(interface {
+			ForwardRaw(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+			DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
+		}); ok {
+			raw, err := ri.ForwardRaw(x)
+			if err != nil {
+				return err
+			}
+			yh, err := gpu.Fetch(raw)
+			if err != nil {
+				return err
+			}
+			ri.DecodeRaw(yh, 0.25, 0.45)
+			return nil
+		}
+		_, err := inf.Forward(x)
+		return err
+	}
 	for i := range 2 {
-		if _, err = inf.Forward(x); err != nil {
+		if err = run(x); err != nil {
 			panic(fmt.Errorf("forward %d: %w", i, err))
 		}
 	}
 	fmt.Printf("GPU forward OK — timing 3 (%s @%d)\n", model, b.Imgsz)
 	for i := range 3 {
 		t0 := time.Now()
-		if _, err = inf.Forward(x); err != nil {
+		if err = run(x); err != nil {
 			panic(err)
 		}
 		fmt.Printf("iter %d: %v\n", i, time.Since(t0))

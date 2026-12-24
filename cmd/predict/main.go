@@ -12,27 +12,17 @@ import (
 	"github.com/aixfoundry/gotorch"
 
 	"github.com/aixfoundry/goyolo"
-	"github.com/aixfoundry/goyolo/v1"
-	"github.com/aixfoundry/goyolo/v10"
-	"github.com/aixfoundry/goyolo/v11"
-	"github.com/aixfoundry/goyolo/v12"
-	"github.com/aixfoundry/goyolo/v13"
-	"github.com/aixfoundry/goyolo/v2"
-	"github.com/aixfoundry/goyolo/v26"
-	"github.com/aixfoundry/goyolo/v3"
-	"github.com/aixfoundry/goyolo/v4"
-	"github.com/aixfoundry/goyolo/v5"
-	"github.com/aixfoundry/goyolo/v6"
-	"github.com/aixfoundry/goyolo/v7"
-	"github.com/aixfoundry/goyolo/v8"
-	"github.com/aixfoundry/goyolo/v9"
+	"github.com/aixfoundry/goyolo/cmd/internal/reg"
+	v1 "github.com/aixfoundry/goyolo/v1"
+	v2 "github.com/aixfoundry/goyolo/v2"
+	v4 "github.com/aixfoundry/goyolo/v4"
 )
 
 func main() {
 	weights := flag.String("weights", "testdata/yolov8n.safetensors", "safetensors state file")
-	model := flag.String("model", "v8", "v8, v9, v10, v11, v12, v13, v26, v3, v5, v6, v7 | v1, v2, v4 (darknet weights)")
+	model := flag.String("model", "v8", "registry key (v8n, v3u, v5nu, v9t, v10n, v11n, v12n, v13n, v26n, v6, v7) | v1, v2, v4 (darknet .weights)")
 	image := flag.String("image", "", "input image (jpg/png)")
-	size := flag.String("size", "n", "model size n|s|m|l|x")
+	size := flag.String("size", "n", "model size suffix when -model omits it")
 	imgSize := flag.Int("imgsz", 640, "input square size")
 	nc := flag.Int("nc", 80, "class count")
 	conf := flag.Float64("conf", 0.25, "confidence threshold")
@@ -48,150 +38,22 @@ func main() {
 		return
 	}
 
-	var m forwarder
-	switch *model {
-	case "v8":
-		mm, err := v8.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v5":
-		mm, err := v5.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v9":
-		mm, err := v9.New[float32](*nc)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		st, err := goyolo.LoadSafetensorsFile[float32](*weights)
-		if err != nil {
-			fail(err)
-		}
-		if err := mm.LoadWeights(st); err != nil {
-			fail(err)
-		}
-		m = mm
-	case "v10":
-		mm, err := v10.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v11":
-		mm, err := v11.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v12":
-		mm, err := v12.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v13":
-		mm, err := v13.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v26":
-		mm, err := v26.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v3":
-		mm, err := v3.Load[float32](*size, *nc, *weights)
-		if err != nil {
-			fail(err)
-		}
-		mm.Train(false)
-		m = mm
-	case "v7":
-		vm, err := v7.Load[float32](*weights)
-		if err != nil {
-			fail(err)
-		}
-		vm.Train(false)
-		if *image == "" {
-			fail(fmt.Errorf("-image is required"))
-		}
-		x, lb, err := goyolo.LoadImageTensor(*image, *imgSize)
-		if err != nil {
-			fail(err)
-		}
-		for range *warmup {
-			if _, err := vm.Forward(x); err != nil {
-				fail(err)
-			}
-		}
-		start := time.Now()
-		y, err := vm.Forward(x)
-		if err != nil {
-			fail(err)
-		}
-		infer := time.Since(start)
-		dets := v7.DecodeRows(y, *conf)
-		dets = v7.NmsSort(dets, *iou)
-		fmt.Printf("inference: %v  detections: %d\n", infer, len(dets))
-		for _, d := range dets {
-			x1, y1, x2, y2 := lb.ScaleRect(d)
-			fmt.Printf("  class=%-2d score=%.3f box=(%.0f,%.0f,%.0f,%.0f)\n", d.Class, d.Score, x1, y1, x2, y2)
-		}
-		return
-	case "v6":
-		vm, err := v6.Load[float32](*weights)
-		if err != nil {
-			fail(err)
-		}
-		vm.Train(false)
-		if *image == "" {
-			fail(fmt.Errorf("-image is required"))
-		}
-		x, lb, err := goyolo.LoadImageTensor(*image, *imgSize)
-		if err != nil {
-			fail(err)
-		}
-		for range *warmup {
-			if _, err := vm.Forward(x); err != nil {
-				fail(err)
-			}
-		}
-		start := time.Now()
-		y, err := vm.Forward(x)
-		if err != nil {
-			fail(err)
-		}
-		infer := time.Since(start)
-		dets := v6.DecodeRows(y, *conf)
-		dets = v6.NmsSort(dets, *iou)
-		fmt.Printf("inference: %v  detections: %d\n", infer, len(dets))
-		for _, d := range dets {
-			x1, y1, x2, y2 := lb.ScaleRect(d)
-			fmt.Printf("  class=%-2d score=%.3f box=(%.0f,%.0f,%.0f,%.0f)\n", d.Class, d.Score, x1, y1, x2, y2)
-		}
-		return
-	default:
+	key, ok := reg.ResolveKey(*model, *size)
+	if !ok {
 		fail(fmt.Errorf("unknown -model %q", *model))
 	}
-
+	b, err := reg.Registry()[key](*nc, *weights)
+	if err != nil {
+		fail(err)
+	}
+	b.M.Train(false)
+	m, ok := any(b.M).(forwarder)
+	if !ok {
+		fail(fmt.Errorf("model %q has no Forward", key))
+	}
 	if *image == "" {
 		fail(fmt.Errorf("-image is required"))
 	}
-
 	x, lb, err := goyolo.LoadImageTensor(*image, *imgSize)
 	if err != nil {
 		fail(err)
@@ -207,8 +69,7 @@ func main() {
 		fail(err)
 	}
 	infer := time.Since(start)
-
-	dets, err := goyolo.PostProcess(y, *nc, *conf, *iou, 300)
+	dets, err := reg.Decode(key, b.M, y, *nc, *conf, *iou)
 	if err != nil {
 		fail(err)
 	}
@@ -219,9 +80,6 @@ func main() {
 	}
 }
 
-// runDarknet runs the legacy darknet-era models: darknet .weights input,
-// darknet-style letterbox preprocessing, region/detection decode and
-// per-class greedy NMS, boxes printed in source-image pixels.
 func runDarknet(model, weightsPath, imagePath string, conf, iou float64, warmup int) {
 	var names []string
 	switch model {
