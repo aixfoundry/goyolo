@@ -301,10 +301,12 @@ func probeTrainV4(raw interface {
 
 	// yolov4.cfg head specs (train/v4_gate_test.go): 80 classes, strides 8/16/32
 	nc := reg.DefaultNC(model)
+	// 共享 9 锚表（train/v4_gate_test.go 同构），64² smoke：网格 8/4/2
+	anchors9 := []float64{12, 16, 19, 36, 40, 28, 36, 75, 76, 55, 72, 146, 142, 110, 192, 243, 459, 401}
 	headsSpec := []train.V4HeadSpec{
-		{Mask: []int{0, 1, 2}, Anchors: []float64{12, 16, 19, 36, 40, 64}, LW: 8, LH: 8, ScaleXY: 1.2, Classes: nc},
-		{Mask: []int{3, 4, 5}, Anchors: []float64{36, 75, 76, 135, 110, 166}, LW: 16, LH: 16, ScaleXY: 1.1, Classes: nc},
-		{Mask: []int{6, 7, 8}, Anchors: []float64{142, 110, 195, 249, 338, 341}, LW: 32, LH: 32, ScaleXY: 1.05, Classes: nc},
+		{Mask: []int{0, 1, 2}, Anchors: anchors9, LW: 8, LH: 8, ScaleXY: 1.2, Classes: nc},
+		{Mask: []int{3, 4, 5}, Anchors: anchors9, LW: 4, LH: 4, ScaleXY: 1.1, Classes: nc},
+		{Mask: []int{6, 7, 8}, Anchors: anchors9, LW: 2, LH: 2, ScaleXY: 1.05, Classes: nc},
 	}
 	loss := train.NewV4Loss(headsSpec, 64, 64)
 	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
@@ -452,6 +454,9 @@ func probeTrainV7(raw interface {
 // probeTrainE2E is probeTrain for end-to-end dual-head models (v10/v26):
 // total = 0.8·one2many + 0.2·one2one (torch E2ELoss weighting).
 func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
+	// E2E loss 量级大（om cls ~3），lr=0.01 动量链会梯度爆炸——探针走
+	// RunGateE2E 的稳态 lr 1e-4（smoke 只验证链路驻留与有限性）
+	const e2eLr = 1e-4
 	box, cls, _, _, _, err := gd.ForwardTrainDual(xr)
 	step("ForwardTrainDual(resident-in)", err)
 	// 同步定位：前向尾内核的异步 ILLEGAL_ADDRESS 会在首个 D2H 浮出
@@ -478,7 +483,7 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 	for _, p := range nn.Parameters[float32](b.Root) {
 		params = append(params, p)
 	}
-	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	opt := optim.NewSGD(params, optim.WithLR(e2eLr), optim.WithMomentum(0.937))
 	e2eStep := func(box, cls, box2, cls2 *gotorch.Tensor[float32], shapes [][2]int, st int) error {
 		itemsOM, totalOM, err := lossOM.Loss(box, cls, shapes, targets)
 		if err != nil {
