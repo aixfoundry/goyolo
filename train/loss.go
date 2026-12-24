@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/gpu"
 )
 
 // DetectionLoss is the ultralytics v8DetectionLoss (loss.py): BCE class loss
@@ -94,11 +95,24 @@ func (x tx) detach() tx {
 	return x.bind(func(t *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) { return t.Detach(), nil })
 }
 
+// hostF32 驻留感知宿主取值：GPU 训练链 loss 的 assigner/指标段按设计在
+// 宿主跑（task assignment 是宿主算法），驻留张量先 Fetch。
+func hostF32(t *gotorch.Tensor[float32]) []float32 {
+	if t.Impl.Dev == nil {
+		return t.Data()
+	}
+	f, err := gpu.Fetch(t)
+	if err != nil {
+		return nil
+	}
+	return f.Data()
+}
+
 func scalarOf(x tx) float64 {
 	if !x.ok() {
 		return 0
 	}
-	d := x.t.Data()
+	d := hostF32(x.t)
 	if len(d) == 0 {
 		return 0
 	}
@@ -186,7 +200,7 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 		return fail(sig.err)
 	}
 	// assigner inputs are pixel-space (torch: pred_bboxes * stride_tensor)
-	pbd := predBoxes.t.Data()
+	pbd := hostF32(predBoxes.t)
 	pdPix := make([]float32, len(pbd))
 	for i := range bs {
 		for k := range A {
@@ -196,7 +210,7 @@ func (l *DetectionLoss) Loss(box, cls *gotorch.Tensor[float32], shapes [][2]int,
 			dst[0], dst[1], dst[2], dst[3] = src[0]*s, src[1]*s, src[2]*s, src[3]*s
 		}
 	}
-	asn := runAssign(batches, sig.t.Data(), pdPix, pix, strides, A, l.nc, l.topk, l.topk2, imgsz)
+	asn := runAssign(batches, hostF32(sig.t), pdPix, pix, strides, A, l.nc, l.topk, l.topk2, imgsz)
 	P := len(asn.fgIdx)
 	s := float32(0)
 	for _, v := range asn.tgtScores {
