@@ -1,6 +1,6 @@
-// Command yolo runs YOLO inference on an image using pure-Go gotorch.
+// Command predict runs YOLO inference on an image using pure-Go gotorch.
 //
-//	go run ./cmd/yolo -weights yolov8n.safetensors -image bus.jpg
+//	go run ./cmd/predict -weights yolov8n.safetensors -image bus.jpg
 package main
 
 import (

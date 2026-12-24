@@ -1,5 +1,9 @@
-// gpuprobetrain: v8n 训练链 GPU 驻留探针——定位 loss/backward 链的
-// 第一个驻留断点（逐段报告）。用法：go run ./cmd/gpuprobetrain
+// Command probe 是全版本 GPU 可行性探针：mode=infer 做参数/输入驻留
+// 后的前向计时；mode=train 逐段定位训练链（ForwardTrain→Loss→
+// Backward→opt.Step）的第一个驻留断点。
+//
+//	go run ./cmd/probe -model v8n
+//	go run ./cmd/probe -model v11n -mode train
 package main
 
 import (
@@ -7,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"time"
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/gpu"
@@ -17,6 +22,12 @@ import (
 	"github.com/aixfoundry/goyolo/train"
 )
 
+// inferrer is the unified inference surface (all version Models expose it).
+type inferrer interface {
+	Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+}
+
+// step reports each probe stage; the first break exits with its location.
 func step(name string, err error) {
 	if err != nil {
 		fmt.Printf("BREAK at %s: %v\n", name, err)
@@ -26,17 +37,67 @@ func step(name string, err error) {
 }
 
 func main() {
-	model := flag.String("model", "v11n", "registry key")
-	weights := flag.String("weights", "testdata/yolo11n.safetensors", "init weights path")
+	model := flag.String("model", "v8n", "registry key")
+	weights := flag.String("weights", "", "init weights path (default per model)")
+	mode := flag.String("mode", "infer", "infer|train")
 	flag.Parse()
 	build, ok := reg.Registry()[*model]
 	if !ok {
-		panic("unknown model")
+		panic(fmt.Errorf("unknown model %q", *model))
 	}
-	b, err := build(reg.DefaultNC(*model), *weights)
+	w := *weights
+	if w == "" {
+		w = reg.DefaultWeights(*model)
+	}
+	b, err := build(reg.DefaultNC(*model), w)
 	if err != nil {
 		panic(err)
 	}
+	if b.Imgsz == 0 {
+		b.Imgsz = 640 // v8-family default
+	}
+	if *mode == "infer" {
+		probeInfer(b, *model)
+		return
+	}
+	probeTrain(b, *model)
+}
+
+// probeInfer: resident forward feasibility + timing.
+func probeInfer(b reg.Build, model string) {
+	b.M.Train(false)
+	if err := gpu.SwapParamsResident(b.Root); err != nil {
+		panic(err)
+	}
+	xh, err := gotorch.New(make([]float32, 1*3*b.Imgsz*b.Imgsz), 1, 3, b.Imgsz, b.Imgsz)
+	if err != nil {
+		panic(err)
+	}
+	x, err := gpu.Resident(xh)
+	if err != nil {
+		panic(err)
+	}
+	inf, ok := any(b.M).(inferrer)
+	if !ok {
+		panic(fmt.Errorf("model %q has no Forward", model))
+	}
+	for i := range 2 {
+		if _, err = inf.Forward(x); err != nil {
+			panic(fmt.Errorf("forward %d: %w", i, err))
+		}
+	}
+	fmt.Printf("GPU forward OK — timing 3 (%s @%d)\n", model, b.Imgsz)
+	for i := range 3 {
+		t0 := time.Now()
+		if _, err = inf.Forward(x); err != nil {
+			panic(err)
+		}
+		fmt.Printf("iter %d: %v\n", i, time.Since(t0))
+	}
+}
+
+// probeTrain: staged resident-training chain locator (64² smoke shapes).
+func probeTrain(b reg.Build, model string) {
 	b.Imgsz = 64
 	b.M.Train(true)
 	step("build", nil)
@@ -75,7 +136,7 @@ func main() {
 	}
 	fmt.Println("ok: Fetch(box/cls) — forward sync clean")
 
-	nc := reg.DefaultNC(*model)
+	nc := reg.DefaultNC(model)
 	loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
 	var params []*gotorch.Tensor[float32]

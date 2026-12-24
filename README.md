@@ -30,7 +30,8 @@ v13/             # YOLOv13 n/s/l/x（iMoonLab：DSConv/DSC3k2 轻量块 + 超图
                  # FullPAD 门控隧道 + 分离 qk/v 面注意力 A2C2f）装配 + 权重加载
 v26/             # YOLO26 n/s/m/l/x（v11 拓扑 + SPPF 变体 + attn-C3k2 P5 + 无 DFL 头，
                  # reg_max=1 直接回归）装配 + 权重加载
-cmd/yolo/        # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
+cmd/predict/       # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
+cmd/probe/        # GPU 可行性探针：-mode infer 前向驻留计时，-mode train 逐段定位训练链断点
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 cmd/train/       # 训练 CLI：goyolo-train -model v8n -data <yolo 格式> -epochs 50
                  #（全部 14 个版本：v3u/v5nu/v8n/s/m/v9t 单头 + v10n/v26n E2E 双头 +
@@ -62,7 +63,7 @@ tools/fetch_weights.sh v7 v8         # 指定版本
 export HF_ENDPOINT=https://hf-mirror.com && tools/fetch_weights.sh
 
 # 2) 推理
-go run ./cmd/yolo -model v8 -weights testdata/yolov8n.safetensors -image bus.jpg
+go run ./cmd/predict -model v8 -weights testdata/yolov8n.safetensors -image bus.jpg
 ```
 
 等价的手动方式：
@@ -78,14 +79,14 @@ CLI 各版本示例：
 
 ```bash
 # safetensors 版本（v3/v5/v6/v7/v8/v9/v10/v11/v12/v13/v26）
-go run ./cmd/yolo -model v7 -weights testdata/yolov7.safetensors -image bus.jpg
-go run ./cmd/yolo -model v6 -weights testdata/yolov6n.safetensors -image bus.jpg
-go run ./cmd/yolo -model v26 -weights testdata/yolo26n.safetensors -image bus.jpg
-go run ./cmd/yolo -model v13 -weights testdata/yolov13n.safetensors -image bus.jpg
+go run ./cmd/predict -model v7 -weights testdata/yolov7.safetensors -image bus.jpg
+go run ./cmd/predict -model v6 -weights testdata/yolov6n.safetensors -image bus.jpg
+go run ./cmd/predict -model v26 -weights testdata/yolo26n.safetensors -image bus.jpg
+go run ./cmd/predict -model v13 -weights testdata/yolov13n.safetensors -image bus.jpg
 
 # darknet 权重版本（v1/v2/v4）
-go run ./cmd/yolo -model v4 -weights testdata/yolov4.weights -image dog.jpg
-go run ./cmd/yolo -model v2 -weights testdata/yolov2-voc.weights -image dog.jpg
+go run ./cmd/predict -model v4 -weights testdata/yolov4.weights -image dog.jpg
+go run ./cmd/predict -model v2 -weights testdata/yolov2-voc.weights -image dog.jpg
 ```
 
 在 Go 中：
