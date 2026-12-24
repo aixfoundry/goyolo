@@ -250,7 +250,7 @@ func (l *V6Loss) Loss(clsLogits, distri *gotorch.Tensor[float32], batches [][]Ta
 	predBoxes := txx(pbCat) // [b,A,4] grid-unit xyxy
 
 	// assigner inputs are pixel space (torch: pred_bboxes.detach()*stride)
-	pbd := predBoxes.t.Data()
+	pbd := hostF32(predBoxes.t)
 	pdPix := make([]float32, len(pbd))
 	for i := range bs {
 		for k := range A {
@@ -267,7 +267,7 @@ func (l *V6Loss) Loss(clsLogits, distri *gotorch.Tensor[float32], batches [][]Ta
 	if !probs.ok() {
 		return fail(probs.err)
 	}
-	asn := runAssignV6(batches, probs.t.Data(), pdPix, points, A, nc, 13, l.imgW, l.imgH, stridesPer)
+	asn := runAssignV6(batches, hostF32(probs.t), pdPix, points, A, nc, 13, l.imgW, l.imgH, stridesPer)
 	P := len(asn.fgIdx)
 
 	// classification: VarifocalLoss
