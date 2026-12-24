@@ -123,6 +123,13 @@ python3 tools/export_v7_golden.py -w yolov7.pt   # v7（需 WongKinYiu/yolov7 �
 
 ## 性能（batch=1，fp32）
 
+> 全版本五方矩阵（gotorch cpu/simd/GPU + torch cpu/cuda，14 版本 × 推理/
+> 训练单步，batch=2）见 gotorch 仓库
+> [docs/bench_matrix.md](../gotorch/docs/bench_matrix.md)。最新结论：GPU
+> 推理/训练 **14/14 全通**，gotorch GPU 训练单步 0.07–3.4s（v2 72ms →
+> v7 3.2s），对 torch cuda best 约 1.5–30× 差距（decode 未融合 + 共享机
+> 背景负载）。
+
 YOLOv7/v3u/v4/v1 前向延迟（本机 32 线程）：
 
 | 版本 | 默认构建 | `GOEXPERIMENT=simd` |

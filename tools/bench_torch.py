@@ -28,6 +28,11 @@ ULTRA = {  # 版本 -> ultralytics yaml（model 字母后缀）
     "v9t": "yolov9t.yaml", "v10n": "yolov10n.yaml", "v11n": "yolo11n.yaml",
     "v12n": "yolo12.yaml", "v26n": "yolo26.yaml",
 }
+ULTRA_NAME = {  # 版本 -> testdata 发布权重（bench_torch 训练用，见 load_model 注释）
+    "v3u": "yolov3u", "v5nu": "yolov5nu", "v8n": "yolov8n",
+    "v9t": "yolov9t", "v10n": "yolov10n", "v11n": "yolo11n",
+    "v12n": "yolov12n", "v26n": "yolo26n",
+}
 PT = {"v6": "yolov6n.pt", "v7": "yolov7.pt"}
 REPO_CANDIDATES = {
     "v6": ["/home/pana/go/src/github.com/meituan/YOLOv6",
@@ -51,13 +56,39 @@ LEGACY = {"v1", "v2", "v4"}
 
 def load_model(model, imgsz):
     if model == "v13n":
-        sys.path.insert(0, "/home/pana/go/src/github.com/iMoonLab/yolov13")
+        sys.path.insert(0, repo_path("v13n"))
         ckpt = torch.load("testdata/yolov13n.pt", map_location="cpu",
                           weights_only=False)
         return ckpt["model"].float().eval()
     if model in ULTRA:
         from ultralytics import YOLO
-        return YOLO(ULTRA[model]).model
+        # 真实发布权重（与 cmd/bench 同源）：随机 init + 全零输入会让 torch
+        # DFL/BN 链 2-3 步内梯度爆到 1e34 → loss NaN，gotorch 位级内核 eps
+        # 语义不同则不爆——权重数值不影响计时，但影响训练链有限性。
+        # 优先 testdata/.pt，缺失则从同名 safetensors 装入 yaml 模型，再缺则 yaml 随机 init。
+        try:
+            return YOLO(f"testdata/{ULTRA_NAME[model]}.pt").model
+        except Exception:
+            pass
+        m = YOLO(ULTRA[model]).model
+        try:
+            from safetensors.torch import load_file
+            import re
+            sd = load_file(f"testdata/{ULTRA_NAME[model]}.safetensors")
+            msd = m.state_dict()
+            mkn = list(msd)
+            out = {}
+            for k, v in sd.items():
+                if k.startswith("model."):
+                    key = k
+                else:
+                    key = f"model.{k}"
+                if key in msd and msd[key].shape == v.shape:
+                    out[key] = v
+            m.load_state_dict({**msd, **out}, strict=False)
+        except Exception:
+            pass
+        return m
     if model in PT:
         sys.path.insert(0, repo_path(model))
         ckpt = torch.load(f"testdata/{PT[model]}", map_location="cpu",
@@ -104,7 +135,7 @@ def main():
         m, native = loaded
     else:
         m = loaded
-    imgsz = args.imgsz or native or 320
+    imgsz = args.imgsz or native or 640
     m = m.to(device)
     x, tb = make_batch(args.batch, imgsz, device)
 
@@ -119,7 +150,9 @@ def main():
             _, legacy_fn, _ = load_legacy(args.model)
         elif args.model in ULTRA or args.model == "v13n":
             from ultralytics.utils import IterableSimpleNamespace
-            from ultralytics.utils.loss import v8DetectionLoss, E2ELoss
+            from ultralytics.utils import loss as _ul_loss
+            E2ELoss = getattr(_ul_loss, "E2ELoss", None) or _ul_loss.E2EDetectLoss
+            v8DetectionLoss = _ul_loss.v8DetectionLoss
             m.args = IterableSimpleNamespace(box=7.5, cls=0.5, dfl=1.5)  # 默认超参
             m.model.nc = nc
             if args.model in ("v10n", "v26n"):
@@ -183,7 +216,11 @@ def main():
             batch = {"batch_idx": tb[:, 0], "cls": tb[:, 1:2].reshape(-1, 1),
                      boxes_key: tb[:, 2:6]}
             total, _ = loss_fn(preds, batch)
-        else:  # v7 / v13n 外部 ckpt
+        elif args.model == "v13n":  # iMoonLab ckpt: 同 ultralytics batch dict 约定
+            batch = {"batch_idx": tb[:, 0], "cls": tb[:, 1:2].reshape(-1, 1),
+                     "bboxes": tb[:, 2:6]}
+            total, _ = loss_fn(preds, batch)
+        else:  # v7 外部 ckpt
             total, _ = loss_fn(preds, tb)
         if total.dim() != 0:
             total = total.sum()  # ultralytics 8.4 returns per-item losses

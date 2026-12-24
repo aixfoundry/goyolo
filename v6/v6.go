@@ -757,9 +757,9 @@ func (m *Model[T]) ForwardRaw(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) 
 	return regAll.Cat([]*gotorch.Tensor[T]{clsAll}, 1)
 }
 
-// appendFlat flattens a [1, C, h, w] head output to [1, C, h*w].
+// appendFlat flattens a [B, C, h, w] head output to [B, C, h*w].
 func appendFlat[T gotorch.DType](dst []*gotorch.Tensor[T], t *gotorch.Tensor[T], c, l int) ([]*gotorch.Tensor[T], error) {
-	f, err := t.View(1, c, l)
+	f, err := t.View(t.Shape()[0], c, l)
 	if err != nil {
 		return nil, fmt.Errorf("goyolo/v6: flatten head: %w", err)
 	}
