@@ -59,16 +59,19 @@ for v in "${wanted[@]}"; do
     echo "unknown version: $v (expected v1..v13, v26, v1train/v2train/v3train/v4train/v5train/v6train/v7train/v8train/v9train/v10train/v11train/v12train/v26train)" >&2
     exit 1
   fi
-  IFS='|' read -ra remotes <<< "$pair"
-  for remote in "${remotes[@]}"; do
-    out="$DIR/$(basename "$remote")"
+  IFS='|' read -ra entries <<< "$pair"
+  for entry in "${entries[@]}"; do
+    # 条目格式 "HF路径 [本地相对 testdata 的文件名]"；省略本地名时取 basename
+    # （train 分类的历史格式只有 HF 路径）
+    read -r rpath lpath <<< "$entry"
+    out="$DIR/${lpath:-$(basename "$rpath")}"
     if [ -s "$out" ]; then
       echo "== $v: 已存在，跳过（重新下载请删除 $out）"
       continue
     fi
-    echo "== $v: $remote -> $out"
+    echo "== $v: $rpath -> $out"
     # -C - 断点续传；-f 让 HTTP 错误返回非零
-    curl -fL -C - --retry 3 -o "$out" "$ENDPOINT/$REPO/resolve/main/$remote"
+    curl -fsSL -C - --retry 3 -o "$out" "$ENDPOINT/$REPO/resolve/main/$rpath"
   done
 done
 
