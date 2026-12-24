@@ -10,13 +10,18 @@ N 次，输出 mean/best。性能与权重数值无关，ultralytics 家族用 y
 权重（发布的 .pt 缺失不影响）；v6/v7 直接 torch.load 官方 checkpoint
 （unpickle 需要 meituan/YOLOv6 / WongKinYiu/yolov7 在 sys.path）。
 
-darknet 系（v1/v2/v4）在 PyTorch 没有原生模型，对照为 N/A。
+darknet 系（v1/v2/v4）用 tools/torch_legacy.py 的忠实 torch 转写
+（结构与损失语义对齐 goyolo 的 v1/v2.go + train/loss_v{1,2,4}.go，
+数值经 tools/export_v{1,2,4}_train_gate.py 的 golden 验证），
+随机初始化权重。
 """
 import argparse
 import sys
 import time
 
 import torch
+
+from torch_legacy import load_legacy
 
 ULTRA = {  # 版本 -> ultralytics yaml（model 字母后缀）
     "v3u": "yolov3u.yaml", "v5nu": "yolov5nu.yaml", "v8n": "yolov8n.yaml",
@@ -41,6 +46,7 @@ def repo_path(model):
             return p
     raise SystemExit(f"{model}: repo checkout not found")
 STRIDES = [8, 16, 32]
+LEGACY = {"v1", "v2", "v4"}
 
 
 def load_model(model, imgsz):
@@ -61,7 +67,10 @@ def load_model(model, imgsz):
             if hasattr(mod, "training"):
                 pass
         return m
-    raise SystemExit(f"model {model}: no PyTorch counterpart (darknet N/A)")
+    if model in LEGACY:
+        net, _, native = load_legacy(model)
+        return net, native  # (model, 默认 imgsz 覆盖)
+    raise SystemExit(f"model {model}: no PyTorch counterpart")
 
 
 def make_batch(batch, imgsz, device):
@@ -78,25 +87,37 @@ def make_batch(batch, imgsz, device):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-mode", default="infer", choices=["infer", "train"])
-    ap.add_argument("-model", default="v8n", choices=list(ULTRA) + list(PT) + ["v13n"])
+    ap.add_argument("-model", default="v8n",
+                    choices=list(ULTRA) + list(PT) + ["v13n"] + sorted(LEGACY))
     ap.add_argument("-batch", type=int, default=4)
-    ap.add_argument("-imgsz", type=int, default=320)
+    ap.add_argument("-imgsz", type=int, default=0,
+                    help="0 = each version's native training size")
     ap.add_argument("-device", default="cpu", choices=["cpu", "cuda"])
     ap.add_argument("-iters", type=int, default=10)
     ap.add_argument("-warmup", type=int, default=2)
     args = ap.parse_args()
 
     device = args.device
-    m = load_model(args.model, args.imgsz).to(device)
-    x, tb = make_batch(args.batch, args.imgsz, device)
+    loaded = load_model(args.model, args.imgsz)
+    native = None
+    if isinstance(loaded, tuple):
+        m, native = loaded
+    else:
+        m = loaded
+    imgsz = args.imgsz or native or 320
+    m = m.to(device)
+    x, tb = make_batch(args.batch, imgsz, device)
 
     nc = 80
     loss_fn = None
+    legacy_fn = None
     if args.mode == "train":
         m.train()
         for p in m.parameters():
             p.requires_grad_(True)
-        if args.model in ULTRA or args.model == "v13n":
+        if args.model in LEGACY:
+            _, legacy_fn, _ = load_legacy(args.model)
+        elif args.model in ULTRA or args.model == "v13n":
             from ultralytics.utils import IterableSimpleNamespace
             from ultralytics.utils.loss import v8DetectionLoss, E2ELoss
             m.args = IterableSimpleNamespace(box=7.5, cls=0.5, dfl=1.5)  # 默认超参
@@ -110,7 +131,7 @@ def main():
             head = m.detect if hasattr(m, "detect") else m.model[-1]
             use_dfl = getattr(head, "use_dfl", False)
             reg_max = getattr(head, "reg_max", 0) or 16
-            loss_fn = ComputeLoss(num_classes=nc, ori_img_size=args.imgsz,
+            loss_fn = ComputeLoss(num_classes=nc, ori_img_size=imgsz,
                                   warmup_epoch=0, use_dfl=bool(use_dfl),
                                   reg_max=reg_max, iou_type="giou",
                                   fpn_strides=STRIDES)
@@ -126,17 +147,31 @@ def main():
     opt = torch.optim.SGD(m.parameters(), lr=0.01, momentum=0.937,
                           weight_decay=5e-4)
 
+    def legacy_batch():
+        # 按 batch_idx 分组的归一化 xywh 目标（torch_legacy loss 约定）
+        out = [[] for _ in range(args.batch)]
+        for row in tb.tolist():
+            out[int(row[0])].append(tuple(row))
+        return out
+
+    total_loss = 0.0
+
     def step():
         if args.mode == "infer":
             with torch.no_grad():
                 m(x)
             return
         opt.zero_grad()
+        if args.model in LEGACY:
+            items, total = legacy_fn(m(x), legacy_batch())
+            total.backward()
+            opt.step()
+            return total
         preds = m(x)
         if args.model == "v6":
             feats, scores_sig, distri, _ = preds[0]
             total, _ = loss_fn((feats, scores_sig, distri), tb,
-                               0, 0, args.imgsz, args.imgsz)
+                               0, 0, imgsz, imgsz)
             if total.dim() != 0:
                 total = total.sum()
             total.backward()
@@ -148,20 +183,18 @@ def main():
             batch = {"batch_idx": tb[:, 0], "cls": tb[:, 1:2].reshape(-1, 1),
                      boxes_key: tb[:, 2:6]}
             total, _ = loss_fn(preds, batch)
-        elif args.model == "v6":
-            feats, scores, distri = preds[0], preds[3], preds[4]
-            _, total = loss_fn((feats, scores, distri), tb.cpu().tolist(),
-                               0, 0, args.imgsz, args.imgsz)
-        else:  # v7
+        else:  # v7 / v13n 外部 ckpt
             total, _ = loss_fn(preds, tb)
         if total.dim() != 0:
             total = total.sum()  # ultralytics 8.4 returns per-item losses
         total.backward()
         opt.step()
+        return total
 
+    first_loss = None
     for i in range(args.warmup):
         try:
-            step()
+            first_loss = step()
         except Exception as e:  # noqa: BLE001 — 对照矩阵标 N/A 而非崩
             import traceback
             traceback.print_exc()
@@ -173,15 +206,18 @@ def main():
     best = 1e18
     for i in range(args.iters):
         t0 = time.time()
-        step()
+        first_loss = step()
         if device == "cuda":
             torch.cuda.synchronize()
         d = time.time() - t0
         total_t += d
         best = min(best, d)
-    print(f"mode={args.mode} model={args.model} imgsz={args.imgsz} "
+    loss_s = ""
+    if args.mode == "train" and first_loss is not None:
+        loss_s = f" loss={float(first_loss):.4f}"
+    print(f"mode={args.mode} model={args.model} imgsz={imgsz} "
           f"batch={args.batch} device={device} "
-          f"mean={total_t / args.iters:.4f}s best={best:.4f}s iters={args.iters}")
+          f"mean={total_t / args.iters:.4f}s best={best:.4f}s iters={args.iters}{loss_s}")
 
 
 if __name__ == "__main__":
