@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/gpu"
 	"github.com/aixfoundry/gotorch/nn"
 
 	"github.com/aixfoundry/goyolo"
@@ -300,11 +301,12 @@ func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 // reorg transcribes darknet's [reorg] layer exactly as the reference binary
 // runs it: reorg_cpu(net.input, w, h, c, batch, stride, forward=0) writes
 // out[i + w*(j + h*(k + c*b))] = x[w2 + W2*(h2 + H2*(c2 + oc*b))] with
-// c2 = k%oc, off = k/oc, w2 = i*s + off%s, h2 = j*s + off/s. The buffer is
-// calloc'd to the [C*s², H/s, W/s] view size while the loop fills only the
-// [C, H, W] prefix, so the tail stays zero exactly as in darknet.
-// The mapping is a bijection, so the backward is its inverse scatter
-// (recorded via gotorch.Custom — inference never needed it, training does).
+// c2 = k%oc, off = k/oc, w2 = i*s + off%s, h2 = j*s + off/s (the flat
+// fill-order couples the off split with the spatial interleave — not
+// expressible as permute/reshape views, so resident inputs take a host
+// round-trip through the gpu hooks; output stays resident for the next
+// layer). Inference-only: backward on a resident grad is rejected
+// explicitly (training runs on host tensors).
 func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	s := x.Shape()
 	b, c, h, w := s[0], s[1], s[2], s[3]
@@ -326,6 +328,34 @@ func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	}
 	return gotorch.Custom("goyolo.v2reorg", []*gotorch.Tensor[T]{x},
 		func() (*gotorch.Tensor[T], error) {
+			if x.Impl.Dev != nil {
+				xf, ok := any(x).(*gotorch.Tensor[float32])
+				if !ok || gotorch.GPUHook == nil || gotorch.GPUHook.FetchToHost == nil || gotorch.GPUHook.ResidentFromHost == nil {
+					return nil, fmt.Errorf("goyolo/v2: resident reorg needs gpu hooks (f32): %w", gpu.ErrUnsupported)
+				}
+				hf, err := gotorch.GPUHook.FetchToHost(xf)
+				if err != nil {
+					return nil, err
+				}
+				in := hf.Data()
+				out := make([]float32, outN)
+				for o, ii := range inIdx {
+					out[o] = in[ii]
+				}
+				ht, err := gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
+				if err != nil {
+					return nil, err
+				}
+				ro, err := gpu.Resident(ht)
+				if err != nil {
+					return nil, err
+				}
+				rt, ok := any(ro).(*gotorch.Tensor[T])
+				if !ok {
+					return nil, fmt.Errorf("goyolo/v2: resident reorg round-trip is f32-only")
+				}
+				return rt, nil
+			}
 			in := x.Data()
 			out := make([]T, outN)
 			for o, ii := range inIdx {
@@ -334,6 +364,9 @@ func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 			return gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
+			if g.Impl.Dev != nil {
+				return nil, fmt.Errorf("goyolo/v2: reorg backward on resident grad (training runs on host): %w", gpu.ErrUnsupported)
+			}
 			gd := g.Data()
 			gin := make([]T, b*c*h*w)
 			for o, ii := range inIdx {
