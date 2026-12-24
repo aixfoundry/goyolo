@@ -144,13 +144,13 @@ def v2_reorg(x):
     s_ = 2
     oc = c // (s_ * s_)
     xv = x.view(b, oc, h * s_, w * s_)
-    out = torch.empty(b, c, h, w)
-    jj = torch.arange(h) * s_
-    ii = torch.arange(w) * s_
+    out = torch.empty(b, c, h, w, device=x.device)
+    jj = (torch.arange(h, device=x.device) * s_)
+    ii = (torch.arange(w, device=x.device) * s_)
     for off in range(s_ * s_):
         out[:, off * oc: (off + 1) * oc] = xv[:, :, jj + off // s_][:, :, :, ii + off % s_]
     n = b * (h // s_) * (w // s_) * (c * s_ * s_)
-    flat = torch.cat([out.reshape(b, -1), torch.zeros(b, n - b * c * h * w)], 1)
+    flat = torch.cat([out.reshape(b, -1), torch.zeros(b, n - b * c * h * w, device=out.device)], 1)
     return flat.reshape(b, c * s_ * s_, h // s_, w // s_)
 
 
