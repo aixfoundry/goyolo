@@ -64,6 +64,7 @@ for v in "${wanted[@]}"; do
     # 条目格式 "HF路径 [本地相对 testdata 的文件名]"；省略本地名时取 basename
     # （train 分类的历史格式只有 HF 路径）
     read -r rpath lpath <<< "$entry"
+    lpath=${lpath#testdata/}
     out="$DIR/${lpath:-$(basename "$rpath")}"
     if [ -s "$out" ]; then
       echo "== $v: 已存在，跳过（重新下载请删除 $out）"
