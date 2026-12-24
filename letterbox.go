@@ -199,13 +199,14 @@ func LoadImageLetterbox(path string, w, h int) (*gotorch.Tensor[float32], error)
 			sy := float32(y) * hs
 			iy := int(sy)
 			dy := sy - float32(iy)
-			for x := range w {
+			// nw 列之外无有效数据（letterbox 灰边由上面的 0.5 填充承担）
+			for x := 0; x < nw; x++ {
 				out[(c*h+y)*w+x] = (1 - dy) * part[(c*sh+iy)*nw+x]
 			}
 			if y == nh-1 {
 				continue
 			}
-			for x := range w {
+			for x := 0; x < nw; x++ {
 				out[(c*h+y)*w+x] += dy * part[(c*sh+iy+1)*nw+x]
 			}
 		}
