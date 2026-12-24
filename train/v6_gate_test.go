@@ -27,7 +27,7 @@ import (
 // row golden and the shared trainer machinery.
 func TestV6TrainGate(t *testing.T) {
 	dump := os.Getenv("V6_DUMP") != ""
-	gate, gerr := goyolo.LoadSafetensorsFile[float32]("../testdata/yolov6_train_gate.safetensors")
+	gate, gerr := goyolo.LoadSafetensorsFile[float32]("../testdata/yolov6n_train_gate.safetensors")
 	if gerr != nil && !dump {
 		t.Skipf("gate not exported: %v", gerr)
 	}
@@ -51,7 +51,7 @@ func TestV6TrainGate(t *testing.T) {
 			ClsLoss float64 `json:"cls_loss"`
 		}
 	}
-	if raw, err := os.ReadFile("../testdata/yolov6_train_golden.json"); err != nil {
+	if raw, err := os.ReadFile("../testdata/yolov6n_train_golden.json"); err != nil {
 		if !dump {
 			t.Skipf("golden not exported: %v", err)
 		}
@@ -112,7 +112,7 @@ func TestV6TrainGate(t *testing.T) {
 	if err := seed.Backward(nil); err != nil {
 		t.Fatal(err)
 	}
-	head, err := goyolo.LoadSafetensorsFile[float32]("../testdata/yolov6_head_grads.safetensors")
+	head, err := goyolo.LoadSafetensorsFile[float32]("../testdata/yolov6n_head_grads.safetensors")
 	if err != nil {
 		t.Fatal(err)
 	}

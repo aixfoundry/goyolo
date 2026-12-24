@@ -16,7 +16,7 @@ import (
 // shapes and math). The final output flows through the reorg + route concat,
 // so a reorg-interleave bug corrupts it and fails this gate.
 func TestGoldenV2(t *testing.T) {
-	runGolden(t, "../testdata/yolov2-voc_synth.weights", "../testdata/yolov2_golden.safetensors")
+	runGolden(t, "../testdata/yolov2_synth.weights", "../testdata/yolov2_golden.safetensors")
 }
 
 // TestGoldenV2Real runs the gate against the real darknet yolov2-voc weights

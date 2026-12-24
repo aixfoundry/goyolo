@@ -65,7 +65,7 @@ func TestV2TrainGate(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		if err := v2.LoadV2Weights(m, "../testdata/yolov2-voc_synth.weights"); err != nil {
+		if err := v2.LoadV2Weights(m, "../testdata/yolov2_synth.weights"); err != nil {
 			return nil, err
 		}
 		return m, nil

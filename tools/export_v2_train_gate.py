@@ -14,7 +14,7 @@ carries real batch norms), and writes to testdata/:
   yolov2_train_step0.safetensors — post-step-0 named params/buffers
   yolov2_head_grads.safetensors  — loss-only backward on the detached raw
 
-Usage: python3 tools/export_v2_train_gate.py -w yolov2-voc_synth.weights
+Usage: python3 tools/export_v2_train_gate.py -w yolov2_synth.weights
 """
 import argparse
 import json

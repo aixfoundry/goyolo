@@ -20,7 +20,7 @@ mkdir -p "$DIR"
 # HF 仓库路径 -> 本地 testdata 文件名（版本 -> 文件映射）
 declare -A FILES=(
   [v1]="v1/yolov1_golden.safetensors testdata/yolov1_golden.safetensors|v1/yolov1_real_golden.safetensors testdata/yolov1_real_golden.safetensors|v1/yolov1.safetensors testdata/yolov1.safetensors"
-  [v2]="v2/yolov2_golden.safetensors testdata/yolov2_golden.safetensors|v2/yolov2_real_golden.safetensors testdata/yolov2_real_golden.safetensors|v2/yolov2-voc.safetensors testdata/yolov2-voc.safetensors"
+  [v2]="v2/yolov2_golden.safetensors testdata/yolov2_golden.safetensors|v2/yolov2_real_golden.safetensors testdata/yolov2_real_golden.safetensors|v2/yolov2.safetensors testdata/yolov2.safetensors"
   [v3]="v3/yolov3u_golden.safetensors testdata/yolov3u_golden.safetensors|v3/yolov3u.safetensors testdata/yolov3u.safetensors"
   [v4]="v4/yolov4_golden.safetensors testdata/yolov4_golden.safetensors|v4/yolov4.safetensors testdata/yolov4.safetensors"
   [v5]="v5/yolov5nu_golden.safetensors testdata/yolov5nu_golden.safetensors|v5/yolov5nu.safetensors testdata/yolov5nu.safetensors"
@@ -38,7 +38,7 @@ declare -A FILES=(
   [v1train]="train/yolov1_train_gate.safetensors|train/yolov1_train_golden.json|train/yolov1_train_grads.safetensors|train/yolov1_train_step0.safetensors|train/yolov1_head_grads.safetensors"
   [v2train]="train/yolov2_train_gate.safetensors|train/yolov2_train_golden.json|train/yolov2_train_grads.safetensors|train/yolov2_train_step0.safetensors|train/yolov2_head_grads.safetensors"
   [v4train]="train/yolov4_train_gate.safetensors|train/yolov4_train_golden.json|train/yolov4_train_grads.safetensors|train/yolov4_train_step0.safetensors|train/yolov4_head_grads.safetensors"
-  [v6train]="train/yolov6_train_golden.json|train/yolov6_head_grads.safetensors|train/yolov6_train_gate.safetensors"
+  [v6train]="train/yolov6n_train_golden.json|train/yolov6n_head_grads.safetensors|train/yolov6n_train_gate.safetensors"
   [v7train]="train/yolov7_train_golden.json|train/yolov7_head_grads.safetensors|train/yolov7_train_gate.safetensors"
   [v9]="v9/yolov9t_golden.safetensors testdata/yolov9t_golden.safetensors|v9/yolov9t.safetensors testdata/yolov9t.safetensors"
   [v10]="v10/yolov10n_golden.safetensors testdata/yolov10n_golden.safetensors|v10/yolov10n.safetensors testdata/yolov10n.safetensors"

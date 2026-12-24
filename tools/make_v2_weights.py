@@ -23,7 +23,7 @@ CONVS = [
 ]
 CIN = [3, 32, 64, 128, 64, 128, 256, 128, 256, 512, 256, 512, 256, 512, 1024, 512, 1024, 512, 1024, 1024, 512, 1280, 1024]
 
-out = sys.argv[1] if len(sys.argv) > 1 else "yolov2-voc_synth.weights"
+out = sys.argv[1] if len(sys.argv) > 1 else "yolov2_synth.weights"
 rng = np.random.default_rng(42)
 total = 0
 with open(out, "wb") as f:

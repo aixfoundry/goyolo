@@ -117,7 +117,7 @@ def main():
 
     torch.manual_seed(0)
     x = torch.randn(2, 3, 640, 640)
-    save_file({"gate_input": x.contiguous()}, out / "yolov6_train_gate.safetensors")
+    save_file({"gate_input": x.contiguous()}, out / "yolov6n_train_gate.safetensors")
     if args.heads is None:
         print("gate input written")
         return
@@ -217,10 +217,10 @@ def main():
     total.backward()
     save_file({"cls_grad": cls_logits.grad.float().contiguous(),
                "dist_grad": dist.grad.float().contiguous()},
-              out / "yolov6_head_grads.safetensors")
+              out / "yolov6n_head_grads.safetensors")
     items = [{"box_loss": float(loss_iou) * 2.5, "dfl_loss": float(loss_dfl) * 0.5,
               "cls_loss": float(loss_cls)}]
-    json.dump({"steps": items}, open(out / "yolov6_train_golden.json", "w"), indent=1)
+    json.dump({"steps": items}, open(out / "yolov6n_train_golden.json", "w"), indent=1)
     print(f"pinned-head items: {items} total={float(total):.4f}")
 
 

@@ -86,7 +86,7 @@ go run ./cmd/predict -model v13 -weights testdata/yolov13n.safetensors -image bu
 
 # darknet 权重版本（v1/v2/v4）
 go run ./cmd/predict -model v4 -weights testdata/yolov4.safetensors -image dog.jpg
-go run ./cmd/predict -model v2 -weights testdata/yolov2-voc.safetensors -image dog.jpg
+go run ./cmd/predict -model v2 -weights testdata/yolov2.safetensors -image dog.jpg
 ```
 
 在 Go 中：

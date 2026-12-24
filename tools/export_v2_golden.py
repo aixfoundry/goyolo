@@ -5,7 +5,7 @@ Same weight file, same fixed random input; reorg transcribed from
 reorg_cpu's channel-interleave ordering. Rows follow darknet's model
 indexing (pools are rows), mirroring the Go v2 Forward exactly.
 
-Usage: python3 tools/export_v2_golden.py -w yolov2-voc_synth.weights -o yolov2_golden.safetensors
+Usage: python3 tools/export_v2_golden.py -w yolov2_synth.weights -o yolov2_golden.safetensors
 """
 import argparse
 
