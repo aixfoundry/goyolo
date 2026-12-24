@@ -142,7 +142,40 @@ func probeTrain(b reg.Build, model string) {
 	}
 	gm, ok := any(b.M).(train.GateModel)
 	if !ok {
-		panic("model is not a GateModel")
+		// 端到端双头版本（v10/v26）：one2many + detached one2one 走 E2E loss
+		gd, dual := any(b.M).(train.GateDualModel)
+		if !dual {
+			// darknet/v6 系：raw 前向 + 各家 loss（v7 三头 raw、v4 三头
+			// yolo、v1/v2 单 raw 面、v6 cls+distri 双输出）
+			if v7m, isV7 := any(b.M).(interface {
+				ForwardTrain(*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error)
+			}); isV7 && model == "v7" {
+				probeTrainV7(v7m, b, model, xr)
+				return
+			}
+			if v4m, isV4 := any(b.M).(interface {
+				ForwardTrain(*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error)
+			}); isV4 && model == "v4" {
+				probeTrainV4(v4m, b, model, xr)
+				return
+			}
+			if v6m, isV6 := any(b.M).(interface {
+				ForwardTrain(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error)
+			}); isV6 && model == "v6" {
+				probeTrainV6(v6m, b, model, xr)
+				return
+			}
+			// v1/v2：raw 面 [B, 1470]/[B, 125·13·13] + 各家 region SSE
+			if m1, isM := any(b.M).(interface {
+				Forward(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+			}); isM && (model == "v1" || model == "v2") {
+				probeTrainRegion(m1, b, model, xr)
+				return
+			}
+			panic("model is neither GateModel, GateDualModel nor darknet/v6-raw")
+		}
+		probeTrainE2E(gd, b, model, xr)
+		return
 	}
 	box, cls, shapes, err := gm.ForwardTrain(xr)
 	step("ForwardTrain(resident-in)", err)
@@ -187,6 +220,307 @@ func probeTrain(b reg.Build, model string) {
 				fmt.Println("BREAK: non-finite loss")
 				os.Exit(0)
 			}
+		}
+	}
+	fmt.Println("ok: TRAINING CHAIN FULLY RESIDENT (3 steps, finite losses)")
+}
+
+// probeTrainRegion is probeTrain for darknet v1/v2: the raw [B, per] region
+// face + the respective SSE loss (V1Loss / V2Loss).
+func probeTrainRegion(m interface {
+	Forward(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+}, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
+	raw, err := m.Forward(xr)
+	step("Forward(resident-in)", err)
+	if _, err := gpu.Fetch(raw); err != nil {
+		fmt.Printf("BREAK at Fetch(raw) — forward-tail async kernel: %v\n", err)
+		os.Exit(0)
+	}
+	fmt.Println("ok: Fetch(raw) — forward sync clean")
+
+	var loss interface {
+		Loss(*gotorch.Tensor[float32], [][]train.Target) ([3]float64, *gotorch.Tensor[float32], error)
+	}
+	if model == "v1" {
+		lv1 := train.NewV1Loss(3)
+		lv1.Classes = reg.DefaultNC(model)
+		loss = lv1
+	} else {
+		lv2 := train.NewV2Loss()
+		lv2.Classes = reg.DefaultNC(model)
+		lv2.GW, lv2.GH = 2, 2 // probe 64² smoke：stride 32 网格 2×2
+		loss = lv2
+	}
+	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	var params []*gotorch.Tensor[float32]
+	for _, p := range nn.Parameters[float32](b.Root) {
+		params = append(params, p)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	for st := 1; st <= 3; st++ {
+		raw, err := m.Forward(xr)
+		if err != nil {
+			fmt.Printf("BREAK at Forward step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		items, total, err := loss.Loss(raw, targets)
+		if err != nil {
+			fmt.Printf("BREAK at Loss step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		if err := total.Backward(nil); err != nil {
+			fmt.Printf("BREAK at Backward step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		opt.Step(nil)
+		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
+		for _, it := range items {
+			if math.IsNaN(it) || math.IsInf(it, 0) {
+				fmt.Println("BREAK: non-finite loss")
+				os.Exit(0)
+			}
+		}
+	}
+	fmt.Println("ok: TRAINING CHAIN FULLY RESIDENT (3 steps, finite losses)")
+}
+
+// probeTrainV4 is probeTrain for darknet v4: three [yolo] head raws +
+// train.V4Loss on 608² geometry (probe feeds 64² smoke shapes).
+func probeTrainV4(raw interface {
+	ForwardTrain(*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error)
+}, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
+	heads, err := raw.ForwardTrain(xr)
+	step("ForwardTrain(resident-in)", err)
+	for i, h := range heads {
+		if _, err := gpu.Fetch(h); err != nil {
+			fmt.Printf("BREAK at Fetch(head%d) — forward-tail async kernel: %v\n", i, err)
+			os.Exit(0)
+		}
+	}
+	fmt.Println("ok: Fetch(heads) — forward sync clean")
+
+	// yolov4.cfg head specs (train/v4_gate_test.go): 80 classes, strides 8/16/32
+	nc := reg.DefaultNC(model)
+	headsSpec := []train.V4HeadSpec{
+		{Mask: []int{0, 1, 2}, Anchors: []float64{12, 16, 19, 36, 40, 64}, LW: 8, LH: 8, ScaleXY: 1.2, Classes: nc},
+		{Mask: []int{3, 4, 5}, Anchors: []float64{36, 75, 76, 135, 110, 166}, LW: 16, LH: 16, ScaleXY: 1.1, Classes: nc},
+		{Mask: []int{6, 7, 8}, Anchors: []float64{142, 110, 195, 249, 338, 341}, LW: 32, LH: 32, ScaleXY: 1.05, Classes: nc},
+	}
+	loss := train.NewV4Loss(headsSpec, 64, 64)
+	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	var params []*gotorch.Tensor[float32]
+	for _, p := range nn.Parameters[float32](b.Root) {
+		params = append(params, p)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	for st := 1; st <= 3; st++ {
+		heads, err := raw.ForwardTrain(xr)
+		if err != nil {
+			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		items, total, err := loss.Loss(heads, targets)
+		if err != nil {
+			fmt.Printf("BREAK at Loss step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		if err := total.Backward(nil); err != nil {
+			fmt.Printf("BREAK at Backward step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		opt.Step(nil)
+		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
+		for _, it := range items {
+			if math.IsNaN(it) || math.IsInf(it, 0) {
+				fmt.Println("BREAK: non-finite loss")
+				os.Exit(0)
+			}
+		}
+	}
+	fmt.Println("ok: TRAINING CHAIN FULLY RESIDENT (3 steps, finite losses)")
+}
+
+// probeTrainV6 is probeTrain for v6: cls logits + reg distri dual outputs +
+// train.V6Loss on 64² smoke shapes.
+func probeTrainV6(raw interface {
+	ForwardTrain(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], *gotorch.Tensor[float32], error)
+}, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
+	cls, distri, err := raw.ForwardTrain(xr)
+	step("ForwardTrain(resident-in)", err)
+	if _, err := gpu.Fetch(cls); err != nil {
+		fmt.Printf("BREAK at Fetch(cls) — forward-tail async kernel: %v\n", err)
+		os.Exit(0)
+	}
+	if _, err := gpu.Fetch(distri); err != nil {
+		fmt.Printf("BREAK at Fetch(distri) — forward-tail async kernel: %v\n", err)
+		os.Exit(0)
+	}
+	fmt.Println("ok: Fetch(cls/distri) — forward sync clean")
+
+	nc := reg.DefaultNC(model)
+	loss := train.NewV6Loss(nc, 64, 64)
+	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	var params []*gotorch.Tensor[float32]
+	for _, p := range nn.Parameters[float32](b.Root) {
+		params = append(params, p)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	for st := 1; st <= 3; st++ {
+		cls, distri, err := raw.ForwardTrain(xr)
+		if err != nil {
+			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		items, total, err := loss.Loss(cls, distri, targets)
+		if err != nil {
+			fmt.Printf("BREAK at Loss step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		if err := total.Backward(nil); err != nil {
+			fmt.Printf("BREAK at Backward step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		opt.Step(nil)
+		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
+		for _, it := range items {
+			if math.IsNaN(it) || math.IsInf(it, 0) {
+				fmt.Println("BREAK: non-finite loss")
+				os.Exit(0)
+			}
+		}
+	}
+	fmt.Println("ok: TRAINING CHAIN FULLY RESIDENT (3 steps, finite losses)")
+}
+
+// probeTrainV7 is probeTrain for darknet v7: ForwardTrain returns the three
+// raw IDetect head outputs; the loss is train.V7Loss on 640² geometry (the
+// probe feeds 64² input, matching the smoke shapes of the other probes).
+func probeTrainV7(raw interface {
+	ForwardTrain(*gotorch.Tensor[float32]) ([]*gotorch.Tensor[float32], error)
+}, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
+	heads, err := raw.ForwardTrain(xr)
+	step("ForwardTrain(resident-in)", err)
+	for i, h := range heads {
+		if _, err := gpu.Fetch(h); err != nil {
+			fmt.Printf("BREAK at Fetch(head%d) — forward-tail async kernel: %v\n", i, err)
+			os.Exit(0)
+		}
+	}
+	fmt.Println("ok: Fetch(heads) — forward sync clean")
+
+	// v7 anchors in grid units per level (v7/v7.go anchors var)
+	anchors := [][][]float64{
+		{{1.5, 2.0}, {2.375, 4.5}, {5.0, 3.5}},
+		{{2.25, 4.6875}, {4.75, 3.4375}, {4.5, 9.125}},
+		{{4.4375, 3.4375}, {6.0, 7.59375}, {14.34375, 12.53125}},
+	}
+	nc := reg.DefaultNC(model)
+	loss := train.NewV7Loss(anchors, nc, 64, 64)
+	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	var params []*gotorch.Tensor[float32]
+	for _, p := range nn.Parameters[float32](b.Root) {
+		params = append(params, p)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	for st := 1; st <= 3; st++ {
+		heads, err := raw.ForwardTrain(xr)
+		if err != nil {
+			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		items, total, err := loss.Loss(heads, targets)
+		if err != nil {
+			fmt.Printf("BREAK at Loss step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		if err := total.Backward(nil); err != nil {
+			fmt.Printf("BREAK at Backward step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		opt.Step(nil)
+		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
+		for _, it := range items {
+			if math.IsNaN(it) || math.IsInf(it, 0) {
+				fmt.Println("BREAK: non-finite loss")
+				os.Exit(0)
+			}
+		}
+	}
+	fmt.Println("ok: TRAINING CHAIN FULLY RESIDENT (3 steps, finite losses)")
+}
+
+// probeTrainE2E is probeTrain for end-to-end dual-head models (v10/v26):
+// total = 0.8·one2many + 0.2·one2one (torch E2ELoss weighting).
+func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
+	box, cls, _, _, _, err := gd.ForwardTrainDual(xr)
+	step("ForwardTrainDual(resident-in)", err)
+	// 同步定位：前向尾内核的异步 ILLEGAL_ADDRESS 会在首个 D2H 浮出
+	if _, err := gpu.Fetch(box); err != nil {
+		fmt.Printf("BREAK at Fetch(box) — forward-tail async kernel: %v\n", err)
+		os.Exit(0)
+	}
+	if _, err := gpu.Fetch(cls); err != nil {
+		fmt.Printf("BREAK at Fetch(cls) — forward-tail async kernel: %v\n", err)
+		os.Exit(0)
+	}
+	fmt.Println("ok: Fetch(box/cls) — forward sync clean")
+
+	nc := reg.DefaultNC(model)
+	regMax := 16
+	if model == "v26n" {
+		regMax = 1
+	}
+	lossOM := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
+	lossOO := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
+	lossOO.SetTopk(7, 1)
+	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	var params []*gotorch.Tensor[float32]
+	for _, p := range nn.Parameters[float32](b.Root) {
+		params = append(params, p)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	e2eStep := func(box, cls, box2, cls2 *gotorch.Tensor[float32], shapes [][2]int, st int) error {
+		itemsOM, totalOM, err := lossOM.Loss(box, cls, shapes, targets)
+		if err != nil {
+			return fmt.Errorf("loss OM: %w", err)
+		}
+		itemsOO, totalOO, err := lossOO.Loss(box2, cls2, shapes, targets)
+		if err != nil {
+			return fmt.Errorf("loss OO: %w", err)
+		}
+		wOM, err := totalOM.MulS(0.8)
+		if err != nil {
+			return err
+		}
+		wOO, err := totalOO.MulS(0.2)
+		if err != nil {
+			return err
+		}
+		total, err := wOM.Add(wOO)
+		if err != nil {
+			return err
+		}
+		if err := total.Backward(nil); err != nil {
+			return fmt.Errorf("backward: %w", err)
+		}
+		opt.Step(nil)
+		fmt.Printf("ok: step %d om=%v oo=%v\n", st, itemsOM, itemsOO)
+		for _, it := range itemsOM {
+			if math.IsNaN(it) || math.IsInf(it, 0) {
+				return fmt.Errorf("non-finite om loss %v", it)
+			}
+		}
+		return nil
+	}
+	for st := 1; st <= 3; st++ {
+		box, cls, box2, cls2, shapes, err := gd.ForwardTrainDual(xr)
+		if err != nil {
+			fmt.Printf("BREAK at ForwardTrainDual step %d: %v\n", st, err)
+			os.Exit(0)
+		}
+		if err := e2eStep(box, cls, box2, cls2, shapes, st); err != nil {
+			fmt.Printf("BREAK at step %d: %v\n", st, err)
+			os.Exit(0)
 		}
 	}
 	fmt.Println("ok: TRAINING CHAIN FULLY RESIDENT (3 steps, finite losses)")
