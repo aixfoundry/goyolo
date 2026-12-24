@@ -19,10 +19,10 @@ mkdir -p "$DIR"
 
 # HF 仓库路径 -> 本地 testdata 文件名（版本 -> 文件映射）
 declare -A FILES=(
-  [v1]="v1/yolov1.weights testdata/yolov1.weights"
-  [v2]="v2/yolov2-voc.weights testdata/yolov2-voc.weights"
+  [v1]="v1/yolov1.safetensors testdata/yolov1.safetensors"
+  [v2]="v2/yolov2-voc.safetensors testdata/yolov2-voc.safetensors"
   [v3]="v3/yolov3u.safetensors testdata/yolov3u.safetensors"
-  [v4]="v4/yolov4.weights testdata/yolov4.weights"
+  [v4]="v4/yolov4.safetensors testdata/yolov4.safetensors"
   [v5]="v5/yolov5nu.safetensors testdata/yolov5nu.safetensors"
   [v6]="v6/yolov6n.safetensors testdata/yolov6n.safetensors"
   [v7]="v7/yolov7.safetensors testdata/yolov7.safetensors"

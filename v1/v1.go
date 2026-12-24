@@ -3,6 +3,7 @@ package v1
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
@@ -86,6 +87,30 @@ func New[T gotorch.DType](numBoxes int) (*Model[T], error) {
 	}
 	m.fc = fc
 	if err := m.RegisterModule("fc", &fc.Module); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// Load builds the yolov1 architecture (repo cfg num=3) and loads weights.
+// .safetensors states load by dotted parameter name; darknet .weights load
+// in layer order (the released checkpoint format).
+func Load[T gotorch.DType](weightsPath string) (*Model[T], error) {
+	m, err := New[T](3)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Ext(weightsPath) == ".safetensors" {
+		st, err := goyolo.LoadSafetensorsFile[T](weightsPath)
+		if err != nil {
+			return nil, err
+		}
+		if err := goyolo.LoadStateTensors(&m.Module, st); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	if err := LoadV1Weights(m, weightsPath); err != nil {
 		return nil, err
 	}
 	return m, nil

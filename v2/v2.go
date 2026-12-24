@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
@@ -93,6 +94,30 @@ func New[T gotorch.DType]() (*Model[T], error) {
 
 // Mod exposes the embedded module base.
 func (m *Model[T]) Mod() *nn.Module[T] { return &m.Module }
+
+// Load builds the yolov2 architecture and loads weights.
+// .safetensors states load by dotted parameter name; darknet .weights load
+// in layer order (the released checkpoint format).
+func Load[T gotorch.DType](weightsPath string) (*Model[T], error) {
+	m, err := New[T]()
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Ext(weightsPath) == ".safetensors" {
+		st, err := goyolo.LoadSafetensorsFile[T](weightsPath)
+		if err != nil {
+			return nil, err
+		}
+		if err := goyolo.LoadStateTensors(&m.Module, st); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	if err := LoadV2Weights(m, weightsPath); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
 
 // LoadV2Weights consumes a darknet .weights stream (in cfg order) into the model.
 func LoadV2Weights[T gotorch.DType](m *Model[T], path string) error {

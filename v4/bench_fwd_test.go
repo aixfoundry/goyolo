@@ -7,11 +7,8 @@ import (
 )
 
 func BenchmarkFwd(b *testing.B) {
-	m, err := New[float32]("../testdata/yolov4.cfg")
+	m, err := Load[float32]("../testdata/yolov4.weights")
 	if err != nil {
-		b.Skip("cfg missing:", err)
-	}
-	if err := m.LoadWeights("../testdata/yolov4.weights"); err != nil {
 		b.Skip("weights missing:", err)
 	}
 	m.Train(false)

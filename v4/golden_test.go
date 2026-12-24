@@ -18,7 +18,6 @@ import (
 // pins to its row instead of surfacing at the heads.
 func TestGoldenV4Real(t *testing.T) {
 	const (
-		cfgPath     = "../testdata/yolov4.cfg"
 		weightsPath = "../testdata/yolov4.weights"
 		goldenPath  = "../testdata/yolov4_golden.safetensors"
 		atol        = 1e-2
@@ -34,7 +33,11 @@ func TestGoldenV4Real(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := New[float32](cfgPath)
+	rows, w, h, err := parseCfgBytes(defaultCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := newModel[float32](rows, w, h)
 	if err != nil {
 		t.Fatal(err)
 	}

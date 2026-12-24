@@ -154,3 +154,17 @@ func LoadSafetensorsFile[T gotorch.DType](path string) (map[string]any, error) {
 	}
 	return st, nil
 }
+
+// SaveSafetensorsFile writes a name→tensor state as a safetensors file
+// (the counterpart of LoadSafetensorsFile; tensors must be float32).
+func SaveSafetensorsFile(path string, entries map[string]any) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("goyolo: create %s: %w", path, err)
+	}
+	defer f.Close()
+	if err := gotorch.SaveST(f, entries); err != nil {
+		return fmt.Errorf("goyolo: save %s: %w", path, err)
+	}
+	return nil
+}

@@ -136,11 +136,8 @@ func v2Build(nc int) func(weights string) (Build, error) {
 
 func v4Build(nc int) func(weights string) (Build, error) {
 	return func(weights string) (Build, error) {
-		m, err := v4.New[float32]("testdata/yolov4.cfg")
+		m, err := v4.Load[float32](weights)
 		if err != nil {
-			return Build{}, err
-		}
-		if err := m.LoadWeights(weights); err != nil {
 			return Build{}, err
 		}
 		anchors := []float64{12, 16, 19, 36, 40, 28, 36, 75, 76, 55, 72, 146, 142, 110, 192, 243, 459, 401}
@@ -402,7 +399,7 @@ func v26Build() func(nc int, weights string) (Build, error) {
 // relative; darknet .weights for v1/v2/v4, safetensors elsewhere).
 func DefaultWeights(model string) string {
 	names := map[string]string{
-		"v1": "yolov1.weights", "v2": "yolov2-voc.weights", "v4": "yolov4.weights",
+		"v1": "yolov1.safetensors", "v2": "yolov2-voc.safetensors", "v4": "yolov4.safetensors",
 		"v3u": "yolov3u.safetensors", "v5nu": "yolov5nu.safetensors",
 		"v8n": "yolov8n.safetensors", "v8s": "yolov8s.safetensors", "v8m": "yolov8m.safetensors",
 		"v6": "yolov6n.safetensors", "v7": "yolov7.safetensors",

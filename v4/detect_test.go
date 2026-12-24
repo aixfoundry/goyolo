@@ -17,7 +17,6 @@ import (
 // center proximity and allows small score drift.
 func TestDogJpgDarknetParity(t *testing.T) {
 	const (
-		cfgPath     = "../testdata/yolov4.cfg"
 		weightsPath = "../testdata/yolov4.weights"
 		fixturePath = "../testdata/yolov4_darknet_dog.json"
 		imgSize     = 608
@@ -41,7 +40,11 @@ func TestDogJpgDarknetParity(t *testing.T) {
 	if err := json.Unmarshal(raw, &want); err != nil {
 		t.Fatal(err)
 	}
-	m, err := New[float32](cfgPath)
+	rows, w, h, err := parseCfgBytes(defaultCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := newModel[float32](rows, w, h)
 	if err != nil {
 		t.Fatal(err)
 	}

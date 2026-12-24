@@ -3,7 +3,7 @@
 // the PANet neck (leaky), and three anchor-based [yolo] heads decoded per
 // yolo_layer.c (logistic classes, anchors in net pixels, scale_x_y=1.2).
 //
-// The architecture is parsed from testdata/yolov4.cfg so darknet's row
+// The architecture is parsed from the embedded yolov4.cfg so darknet's row
 // numbering — which route/shortcut relative sources depend on — stays exact;
 // every section is a graph row. Weights load from the darknet .weights
 // stream in cfg order (BN convs: biases, scales, running mean, running
@@ -13,9 +13,11 @@
 package v4
 
 import (
+	_ "embed"
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -24,6 +26,12 @@ import (
 
 	"github.com/aixfoundry/goyolo"
 )
+
+// defaultCfg is the AlexeyAB yolov4.cfg the released yolov4.weights was
+// trained with — embedded so Load needs a single weights file.
+//
+//go:embed yolov4.cfg
+var defaultCfg []byte
 
 type rowKind int
 
@@ -93,6 +101,10 @@ func parseCfg(path string) (rows []row, netW, netH int, err error) {
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("goyolo/v4: read cfg: %w", err)
 	}
+	return parseCfgBytes(raw)
+}
+
+func parseCfgBytes(raw []byte) (rows []row, netW, netH int, err error) {
 	var cur map[string]string
 	ch := 3 // [net] channels
 	flush := func() {
@@ -218,6 +230,38 @@ func New[T gotorch.DType](cfgPath string) (*Model[T], error) {
 	if err != nil {
 		return nil, err
 	}
+	return newModel[T](rows, w, h)
+}
+
+// Load assembles the embedded yolov4.cfg architecture and loads weights.
+// .safetensors states load by dotted parameter name; darknet .weights load
+// in cfg row order (the released checkpoint format).
+func Load[T gotorch.DType](weightsPath string) (*Model[T], error) {
+	rows, w, h, err := parseCfgBytes(defaultCfg)
+	if err != nil {
+		return nil, err
+	}
+	m, err := newModel[T](rows, w, h)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Ext(weightsPath) == ".safetensors" {
+		st, err := goyolo.LoadSafetensorsFile[T](weightsPath)
+		if err != nil {
+			return nil, err
+		}
+		if err := goyolo.LoadStateTensors(&m.Module, st); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	if err := m.LoadWeights(weightsPath); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func newModel[T gotorch.DType](rows []row, w, h int) (*Model[T], error) {
 	m := &Model[T]{rows: rows, NetW: w, NetH: h}
 	for i := range rows {
 		r := &rows[i]

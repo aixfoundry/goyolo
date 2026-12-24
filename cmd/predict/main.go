@@ -227,14 +227,11 @@ func runDarknet(model, weightsPath, imagePath string, conf, iou float64, warmup 
 	switch model {
 	case "v4":
 		names = cocoNames()
-		mm, err := v4.New[float32]("testdata/yolov4.cfg")
+		mm, err := v4.Load[float32](weightsPath)
 		if err != nil {
 			fail(err)
 		}
 		mm.Train(false)
-		if err := mm.LoadWeights(weightsPath); err != nil {
-			fail(err)
-		}
 		x, err := goyolo.LoadImageLetterbox(imagePath, 608, 608)
 		if err != nil {
 			fail(err)
@@ -257,14 +254,11 @@ func runDarknet(model, weightsPath, imagePath string, conf, iou float64, warmup 
 		}, names, 768, 576)
 	case "v1":
 		names = vocNames()
-		m, err := v1.New[float32](3) // yolov1.weights + repo cfg: [detection] num=3
+		m, err := v1.Load[float32](weightsPath)
 		if err != nil {
 			fail(err)
 		}
 		m.Train(false)
-		if err := v1.LoadV1Weights(m, weightsPath); err != nil {
-			fail(err)
-		}
 		x, err := goyolo.LoadImageLetterbox(imagePath, 448, 448)
 		if err != nil {
 			fail(err)
@@ -290,14 +284,11 @@ func runDarknet(model, weightsPath, imagePath string, conf, iou float64, warmup 
 		}, names, 448, 448)
 	case "v2":
 		names = vocNames()
-		mm, err := v2.New[float32]()
+		mm, err := v2.Load[float32](weightsPath)
 		if err != nil {
 			fail(err)
 		}
 		mm.Train(false)
-		if err := v2.LoadV2Weights(mm, weightsPath); err != nil {
-			fail(err)
-		}
 		x, err := goyolo.LoadImageLetterbox(imagePath, 416, 416)
 		if err != nil {
 			fail(err)

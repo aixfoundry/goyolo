@@ -30,7 +30,7 @@ v13/             # YOLOv13 n/s/l/x（iMoonLab：DSConv/DSC3k2 轻量块 + 超图
                  # FullPAD 门控隧道 + 分离 qk/v 面注意力 A2C2f）装配 + 权重加载
 v26/             # YOLO26 n/s/m/l/x（v11 拓扑 + SPPF 变体 + attn-C3k2 P5 + 无 DFL 头，
                  # reg_max=1 直接回归）装配 + 权重加载
-cmd/predict/       # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 darknet .weights）
+cmd/predict/       # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 safetensors（darknet .weights 仍兼容））
 cmd/probe/        # GPU 可行性探针：-mode infer 前向驻留计时，-mode train 逐段定位训练链断点
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 cmd/train/       # 训练 CLI：goyolo-train -model v8n -data <yolo 格式> -epochs 50
@@ -85,8 +85,8 @@ go run ./cmd/predict -model v26 -weights testdata/yolo26n.safetensors -image bus
 go run ./cmd/predict -model v13 -weights testdata/yolov13n.safetensors -image bus.jpg
 
 # darknet 权重版本（v1/v2/v4）
-go run ./cmd/predict -model v4 -weights testdata/yolov4.weights -image dog.jpg
-go run ./cmd/predict -model v2 -weights testdata/yolov2-voc.weights -image dog.jpg
+go run ./cmd/predict -model v4 -weights testdata/yolov4.safetensors -image dog.jpg
+go run ./cmd/predict -model v2 -weights testdata/yolov2-voc.safetensors -image dog.jpg
 ```
 
 在 Go 中：
