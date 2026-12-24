@@ -92,11 +92,8 @@ type darknetModel interface {
 
 func v1Build(nc int) func(weights string) (Build, error) {
 	return func(weights string) (Build, error) {
-		m, err := v1.New[float32](3)
+		m, err := v1.Load[float32](weights)
 		if err != nil {
-			return Build{}, err
-		}
-		if err := v1.LoadV1Weights(m, weights); err != nil {
 			return Build{}, err
 		}
 		l := train.NewV1Loss(3)
@@ -114,11 +111,8 @@ func v1Build(nc int) func(weights string) (Build, error) {
 
 func v2Build(nc int) func(weights string) (Build, error) {
 	return func(weights string) (Build, error) {
-		m, err := v2.New[float32]()
+		m, err := v2.Load[float32](weights)
 		if err != nil {
-			return Build{}, err
-		}
-		if err := v2.LoadV2Weights(m, weights); err != nil {
 			return Build{}, err
 		}
 		l := train.NewV2Loss()
