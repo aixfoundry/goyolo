@@ -442,10 +442,11 @@ def v4_ciou_delta(pred, truth):
     Cr = max(pR, tR)
     cw, ch = Cr - Cl, Cb - Ct
     C = cw * cw + ch * ch
-    dCwDx = (0.5 if pR > tR else 0) - (-0.5 if pL < tL else 0)
-    dCwDw = (0.5 if pR > tR else 0) + (-0.5 if pL < tL else 0)
-    dChDy = (0.5 if pB > tB else 0) - (-0.5 if pT < tT else 0)
-    dChDh = (0.5 if pB > tB else 0) + (-0.5 if pT < tT else 0)
+    # Go ciouDelta：dCwDx/dChDy 是 ±1 指示差，dCwDw/dChDh 是 0.5 和
+    dCwDx = (1.0 if pR > tR else 0) - (1.0 if pL < tL else 0)
+    dCwDw = (0.5 if pR > tR else 0) + (0.5 if pL < tL else 0)
+    dChDy = (1.0 if pB > tB else 0) - (1.0 if pT < tT else 0)
+    dChDh = (0.5 if pB > tB else 0) + (0.5 if pT < tT else 0)
     dx, dy, dw, dh = pL_ + pR_, pT_ + pB_, pR_ - pL_, pB_ - pT_
     arGT = tw / th
     arPred = pw / ph
@@ -466,12 +467,98 @@ def v4_ciou_delta(pred, truth):
     return dx, dy, dw, dh
 
 
+def _iou_xywh_vec(ax_, ay_, aw_, ah_, bx, by, bw, bh):
+    """v2_iou 的广播版：预测为张量、truth 为标量，逐元素同分支语义。"""
+    bx, by, bw, bh = map(float, (bx, by, bw, bh))
+    x1 = torch.maximum(ax_ - aw_ / 2, torch.full_like(ax_, bx - bw / 2))
+    y1 = torch.maximum(ay_ - ah_ / 2, torch.full_like(ay_, by - bh / 2))
+    x2 = torch.minimum(ax_ + aw_ / 2, torch.full_like(ax_, bx + bw / 2))
+    y2 = torch.minimum(ay_ + ah_ / 2, torch.full_like(ay_, by + bh / 2))
+    inter = (x2 - x1).clamp(min=0) * (y2 - y1).clamp(min=0)
+    return inter / (aw_ * ah_ + bw * bh - inter).clamp(min=1e-9)
+
+
+def _anchor_iou_vec(aw, ah, tw, th):
+    """V4Loss._anchor_iou 的广播版（aw/ah 张量 [nA]，truth 标量）。"""
+    tw, th = float(tw), float(th)
+    iv = torch.minimum(aw, torch.full_like(aw, tw)) * torch.minimum(ah, torch.full_like(ah, th))
+    return iv / (aw * ah + tw * th - iv).clamp(min=1e-9)
+
+
+def v4_ciou_delta_vec(pred, truth):
+    """v4_ciou_delta 的向量化：pred/truth [N,4]（xywh）。逐元素复刻标量版
+    的分支语义（U>0、pred 角互换、C>0 附加项、Iw/Ih≤0 覆盖）；torch.where
+    掩码下未选中支的 inf/nan 不外泄。分母守卫（U2/C2/upos）只在标量版会
+    除零崩溃的不可达 lane 上偏离。"""
+    px, py, pw, ph = pred.unbind(-1)
+    tx, ty, tw, th = truth.unbind(-1)
+    pT, pB = py - ph / 2, py + ph / 2
+    pL, pR = px - pw / 2, px + pw / 2
+    tT, tB = ty - th / 2, ty + th / 2
+    tL, tR = tx - tw / 2, tx + tw / 2
+    loT, hiT = torch.minimum(pT, pB), torch.maximum(pT, pB)
+    loL, hiL = torch.minimum(pL, pR), torch.maximum(pL, pR)
+    X = (hiT - loT) * (hiL - loL)
+    Xhat = (tB - tT) * (tR - tL)
+    Ih = torch.minimum(hiT, tB) - torch.maximum(loT, tT)
+    Iw = torch.minimum(hiL, tR) - torch.maximum(loL, tL)
+    I = Iw * Ih
+    U = X + Xhat - I
+    S = (px - tx) ** 2 + (py - ty) ** 2
+    z = torch.zeros_like(U)
+    dIt = torch.where(loT > tT, -Iw, z)
+    dIb = torch.where(hiT < tB, Iw, z)
+    dIl = torch.where(loL > tL, -Ih, z)
+    dIr = torch.where(hiL < tR, Ih, z)
+    dUt, dUb, dUl, dUr = (-(hiL - loL)) - dIt, (hiL - loL) - dIb, -(hiT - loT) - dIl, (hiT - loT) - dIr
+    upos = U > 0
+    U2 = torch.where(upos, U * U, torch.ones_like(U))
+    pT_ = torch.where(upos, (U * dIt - I * dUt) / U2, z)
+    pB_ = torch.where(upos, (U * dIb - I * dUb) / U2, z)
+    pL_ = torch.where(upos, (U * dIl - I * dUl) / U2, z)
+    pR_ = torch.where(upos, (U * dIr - I * dUr) / U2, z)
+    swt = pT >= pB
+    pT_, pB_ = torch.where(swt, pB_, pT_), torch.where(swt, pT_, pB_)
+    swl = pL >= pR
+    pL_, pR_ = torch.where(swl, pR_, pL_), torch.where(swl, pL_, pR_)
+    Ct, Cb = torch.minimum(pT, tT), torch.maximum(pB, tB)
+    Cl, Cr = torch.minimum(pL, tL), torch.maximum(pR, tR)
+    cw_, ch_ = Cr - Cl, Cb - Ct
+    C = cw_ * cw_ + ch_ * ch_
+    o, ol = (pR > tR).to(U.dtype), (pL < tL).to(U.dtype)
+    ob, ot = (pB > tB).to(U.dtype), (pT < tT).to(U.dtype)
+    dCwDx, dCwDw = o - ol, 0.5 * (o + ol)
+    dChDy, dChDh = ob - ot, 0.5 * (ob + ot)
+    dx, dy, dw, dh = pL_ + pR_, pT_ + pB_, pR_ - pL_, pB_ - pT_
+    dA = torch.atan(tw / th) - torch.atan(pw / ph)
+    arLoss = 4 / (math.pi ** 2) * dA * dA
+    alpha = arLoss / (1 - I / torch.where(upos, U, torch.ones_like(U)) + arLoss + 1e-6)
+    arDW = 8 / (math.pi ** 2) * dA * ph
+    arDH = -8 / (math.pi ** 2) * dA * pw
+    cpos = C > 0
+    C2 = torch.where(cpos, C * C, torch.ones_like(C))
+    tcx = (2 * (tx - px) * C - 2 * cw_ * dCwDx * S) / C2
+    tcy = (2 * (ty - py) * C - 2 * ch_ * dChDy * S) / C2
+    tcw = 2 * cw_ * dCwDw * S / C2 + alpha * arDW
+    tch = 2 * ch_ * dChDh * S / C2 + alpha * arDH
+    dx, dy = dx + torch.where(cpos, tcx, z), dy + torch.where(cpos, tcy, z)
+    dw, dh = dw + torch.where(cpos, tcw, z), dh + torch.where(cpos, tch, z)
+    noov = (Iw <= 0) | (Ih <= 0)
+    dx, dy = torch.where(noov, tcx, dx), torch.where(noov, tcy, dy)
+    dw, dh = torch.where(noov, tcw, dw), torch.where(noov, tch, dh)
+    return torch.stack([dx, dy, dw, dh], -1)
+
+
 class V4Loss:
     """yolo_layer.c（loss_v4.go）：cls/obj SSE 平面（恒等梯度，folded
     target），box 组为线性项 L=Σ coef·(raw0−raw)，coef=clip(CIoU delta)；
     noobj 门控（any_cls>0.25 + best_match IoU>0.7）、iou_thresh 0.213 次锚、
     averages_yolo_deltas 除法均照 Go。cls 是 BCE 语义（sigmoid + SSE 平面）
-    而非 focal，与 Go 一致。"""
+    而非 focal，与 Go 一致。
+
+    计算路径向量化（网格张量运算，无逐 cell 循环 / .item()）；旧逐 cell
+    循环版保留在 _head_loop + _loss_loop_reference 供数值对拍。
+    """
 
     def __init__(self, heads, net_w, net_h):
         self.heads = heads
@@ -484,7 +571,9 @@ class V4Loss:
         iv = min(aw, tw) * min(ah, th)
         return iv / max(aw * ah + tw * th - iv, 1e-9)
 
-    def _head(self, raw, batches, h):
+    def _head_loop(self, raw, batches, h):
+        """旧逐 cell 循环版（darknet yolo_layer.c 字面转写）——仅作对拍参考，
+        不进训练路径（cuda 上每 cell .item() 同步）。"""
         mask, sxy, cls_n = h["mask"], h["scale_x_y"], h["classes"]
         anchors = h["anchors"]
         chs = cls_n + 5
@@ -591,6 +680,107 @@ class V4Loss:
         lbox = (coef * (ad - raw.view(-1))).sum()
         box_item = float((coef * coef).sum())
         return (box_item, float(lc), float(lo)), lc + lo + lbox
+
+    def _head(self, raw, batches, h):
+        """向量化 _head_loop：解码/门控/赋值/平均全部为网格张量运算
+        （torch.where 掩码 + 高级索引 gather/scatter），无逐 cell 循环、
+        无 .item()（仅 truth 级小循环，anchor 选择在 CPU 上避免同步）。
+        激活/解码全部 no_grad 常数；cls/obj diff 的梯度 = 恒等（Go 的
+        folded plane 语义），box 组系数为 detach 常数。"""
+        mask, sxy, cls_n = h["mask"], h["scale_x_y"], h["classes"]
+        anchors = h["anchors"]
+        chs = cls_n + 5
+        b_n, _, hh, ww = raw.shape
+        n_m = len(mask)
+        dev = raw.device
+        raw_v = raw.view(b_n, n_m, chs, hh, ww)
+        with torch.no_grad():
+            # v4activate：x/y/obj/cls 各 sigmoid（w/h 保持 raw；w/h 的 a 槽位
+            # 恒 0——Go 同款，不参与任何 loss 项）
+            a4 = torch.zeros_like(raw)
+            ent = torch.arange(n_m * chs, device=dev) % chs
+            a4[:, (ent != 2) & (ent != 3)] = raw[:, (ent != 2) & (ent != 3)].sigmoid()
+            a = a4.view(b_n, n_m, chs, hh, ww)
+            # 全网格解码（归一化 xywh，get_yolo_box + scale_x_y）
+            ancw = torch.tensor([anchors[2 * n] for n in mask], device=dev) / self.net_w
+            anch = torch.tensor([anchors[2 * n + 1] for n in mask], device=dev) / self.net_h
+            jj = torch.arange(hh, device=dev).view(1, 1, hh, 1)
+            ii = torch.arange(ww, device=dev).view(1, 1, 1, ww)
+            px = (ii + a[:, :, 0] * sxy - 0.5 * (sxy - 1)) / ww      # [B, n_m, hh, ww]
+            py = (jj + a[:, :, 1] * sxy - 0.5 * (sxy - 1)) / hh
+            pw = raw_v[:, :, 2].exp() * ancw.view(1, n_m, 1, 1)
+            ph = raw_v[:, :, 3].exp() * anch.view(1, n_m, 1, 1)
+            ew, eh = raw_v[:, :, 2].exp(), raw_v[:, :, 3].exp()
+            any_cls = (a[:, :, 5:] > 0.25).any(2)
+        # noobj 门控：best_match_iou（any_cls 下逐 truth IoU 最大）> ignore → 0
+        objw = torch.ones(b_n, n_m, hh, ww, device=dev)
+        best_match = torch.zeros(b_n, n_m, hh, ww, device=dev)
+        for b, objs in enumerate(batches):
+            for o in objs:
+                v = _iou_xywh_vec(px[b], py[b], pw[b], ph[b],
+                                  float(o[2]), float(o[3]), float(o[4]), float(o[5]))
+                best_match[b] = torch.where(any_cls[b],
+                                            torch.maximum(best_match[b], v), best_match[b])
+        objw = (best_match <= self.ignore).to(raw.dtype)
+        # per-truth 赋值：best_n（全 9 anchor）必赋，其余 mask anchor 过 iou_t 亦赋
+        tobj = torch.zeros(b_n, n_m, hh, ww, device=dev)
+        tcls = torch.zeros(b_n, n_m, cls_n, hh, ww, device=dev)
+        coef = torch.zeros(b_n, n_m, 4, hh, ww, device=dev)
+        assigned = torch.zeros(b_n, n_m, hh, ww, dtype=torch.bool, device=dev)
+        aw_all = torch.tensor(anchors[0::2]) / self.net_w   # anchor 选择在 CPU 上做：
+        ah_all = torch.tensor(anchors[1::2]) / self.net_h   # truth 也是 CPU 数据，免同步
+        mask_t = torch.tensor(mask)
+        for b, objs in enumerate(batches):
+            for o in objs:
+                tx, ty, tw_, th_ = float(o[2]), float(o[3]), float(o[4]), float(o[5])
+                i = min(int(tx * ww), ww - 1)
+                j = min(int(ty * hh), hh - 1)
+                aiou = _anchor_iou_vec(aw_all, ah_all, tw_, th_)
+                best_n = int(aiou.argmax())
+                sel = ((mask_t == best_n) | (aiou[mask_t] > self.iou_t)).nonzero(as_tuple=True)[0]
+                if sel.numel() == 0:
+                    continue
+                mis = sel.to(dev)
+                pb = torch.stack([px[b, mis, j, i], py[b, mis, j, i],
+                                  pw[b, mis, j, i], ph[b, mis, j, i]], -1)   # [S, 4]
+                tr = torch.tensor([[tx, ty, tw_, th_]], device=dev).expand(len(sel), 4)
+                ddx = v4_ciou_delta_vec(pb, tr)
+                scale = 2 - tw_ * th_
+                nrm = scale * self.iou_norm
+                cv = torch.stack([ddx[:, 0] * nrm, ddx[:, 1] * nrm,
+                                  ddx[:, 2] * ew[b, mis, j, i] * nrm,
+                                  ddx[:, 3] * eh[b, mis, j, i] * nrm], -1)
+                coef[b, mis, :, j, i] += cv.clamp(-self.max_delta, self.max_delta)
+                tobj[b, mis, j, i] += 1
+                tcls[b, mis, int(o[1]), j, i] += 1
+                assigned[b, mis, j, i] = True
+        objw[assigned] = 1.0
+        # averages_yolo_deltas：box delta /= 该格正类通道数（objw≠0 且 in_box>0）
+        in_box = ((tcls - a[:, :, 5:]) > 0).sum(2)                  # [B, n_m, hh, ww]
+        div = torch.where((objw > 0) & (in_box > 0), in_box, torch.ones_like(in_box))
+        coef = coef / div.unsqueeze(2)
+        # SSE 组（cls/obj）：diff = (t − a) + (ad − raw)，数值 = t − a、
+        # 梯度 = −1 过 raw（Go folded plane 的恒等梯度等价形式）
+        ad_v = raw_v.detach()
+        do = (tobj - a[:, :, 4]) + (ad_v[:, :, 4] - raw_v[:, :, 4])
+        lo = (objw * do * do).sum()
+        clsw = (tcls.sum(2) > 0).to(raw.dtype).unsqueeze(2)         # [B, n_m, 1, hh, ww]
+        dc = (tcls - a[:, :, 5:]) + (ad_v[:, :, 5:] - raw_v[:, :, 5:])
+        lc = (clsw * dc * dc).sum()
+        lbox = (coef * (ad_v[:, :, :4] - raw_v[:, :, :4])).sum()
+        box_item = float((coef * coef).sum())
+        return (box_item, float(lc), float(lo)), lc + lo + lbox
+
+    def _loss_loop_reference(self, raws, batches):
+        """旧逐 cell 循环版整体入口（与 __call__ 同形状），供向量化对拍。"""
+        items = [0.0, 0.0, 0.0]
+        total = None
+        for h, raw in zip(self.heads, raws):
+            it, t = self._head_loop(raw, batches, h)
+            for i in range(3):
+                items[i] += it[i]
+            total = t if total is None else total + t
+        return tuple(items), total
 
     def __call__(self, raws, batches):
         items = [0.0, 0.0, 0.0]
