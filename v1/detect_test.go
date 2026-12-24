@@ -11,7 +11,7 @@ import (
 
 // TestDogJpgDarknetParity compares end-to-end detections (darknet-style
 // letterbox (darknet letterbox_image) -> forward -> decode) against the reference darknet binary
-// itself: testdata/v1_darknet_dog.json was dumped from libdarknet
+// itself: testdata/yolov1_darknet_dog.json was dumped from libdarknet
 // get_network_boxes on data/dog.jpg. The resize kernels differ slightly, so
 // the gate pairs detections by class + box proximity and allows small score
 // drift.

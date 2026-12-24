@@ -11,13 +11,13 @@ import (
 
 // TestBusJpgParity compares end-to-end detections (letterbox → forward →
 // NMS → scale-back) against ultralytics predictions exported to
-// testdata/bus_python.json. The resize kernel differs (cv2 INTER_LINEAR vs
+// testdata/bus_v8_python.json. The resize kernel differs (cv2 INTER_LINEAR vs
 // x/image), so edge-of-threshold detections may differ; conf is lowered to
 // capture them and the gate pairs detections by class + box proximity.
 func TestBusJpgParity(t *testing.T) {
 	const (
 		weightsPath = "../testdata/yolov8n.safetensors"
-		fixturePath = "../testdata/bus_python.json"
+		fixturePath = "../testdata/bus_v8_python.json"
 	)
 	if _, err := os.Stat(weightsPath); err != nil {
 		t.Skipf("weights missing (%v); run tools/export_weights.py", err)
