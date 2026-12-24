@@ -102,7 +102,7 @@ func (l *V2Loss) Planes(raw *gotorch.Tensor[float32], batches [][]Target) (*goto
 	if raw.Numel() != B*per {
 		return nil, nil, nil, nil, fmt.Errorf("goyolo/train: v2 raw %d elements, want %d", raw.Numel(), B*per)
 	}
-	rd := raw.Data()
+	rd := hostF32(raw)
 	a := l.activate(rd)
 	target := make([]float32, B*per)
 	boxW := make([]float32, B*per)

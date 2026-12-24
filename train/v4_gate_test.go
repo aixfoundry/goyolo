@@ -66,7 +66,7 @@ func TestV4TrainGate(t *testing.T) {
 	}, 608, 608)
 
 	load := func() (*v4.Model[float32], error) {
-		m, err := v4.New[float32]("../testdata/yolov4.cfg")
+		m, err := v4.New[float32]("../v4/yolov4.cfg")
 		if err != nil {
 			return nil, err
 		}

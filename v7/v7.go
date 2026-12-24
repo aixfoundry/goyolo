@@ -754,9 +754,10 @@ func NmsSort(dets []goyolo.Det, thresh float64) []goyolo.Det {
 
 // ForwardTrain returns the three raw IDetect outputs (the per-level
 // (5+classes)·3-channel conv maps, strides 8/16/32 order) for the training
-// loss.
+// loss. 与训练门禁同路径：ForwardRaw 的驻留特征经 det conv 直出，不走
+// decodeRows255（那是推理解码面，读宿主数据）。
 func (m *Model[T]) ForwardTrain(x *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
-	if _, err := m.Forward(x); err != nil {
+	if _, err := m.ForwardRaw(x); err != nil {
 		return nil, err
 	}
 	from := layers[len(layers)-1].from

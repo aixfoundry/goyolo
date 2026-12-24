@@ -275,7 +275,7 @@ func (l *V4Loss) headLoss(h *V4HeadSpec, raw *gotorch.Tensor[float32], batches [
 	if raw.Numel() != B*per {
 		return fail(fmt.Errorf("v4 head raw %d elements, want %d", raw.Numel(), B*per))
 	}
-	rd := raw.Data()
+	rd := hostF32(raw)
 	a := v4activate(rd, chs, hw)
 	target := make([]float32, B*per)
 	clsW := make([]float32, B*per)

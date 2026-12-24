@@ -52,7 +52,7 @@ func (l *V1Loss) Planes(raw *gotorch.Tensor[float32], batches [][]Target) (*goto
 	if raw.Numel() != B*per {
 		return nil, nil, nil, nil, fmt.Errorf("goyolo/train: v1 raw %d elements, want %d", raw.Numel(), B*per)
 	}
-	rd := raw.Data()
+	rd := hostF32(raw)
 	p := l.build(B)
 	for b := range B {
 		base := b * per

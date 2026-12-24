@@ -268,8 +268,9 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 				}
 				lb = next.t
 			}
-			// tobj values: detached IoU clamped at 0
-			iouVals := iou.t.Detach().Data()
+			// tobj values: detached IoU clamped at 0（驻留感知宿主取值，
+			// assigner 段按设计在宿主）
+			iouVals := hostF32(iou.t.Detach())
 			for k := range asg {
 				t := &asg[k]
 				v32 := iouVals[k]
