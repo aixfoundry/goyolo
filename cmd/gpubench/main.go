@@ -17,6 +17,7 @@ import (
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/gpu"
 	"github.com/aixfoundry/gotorch/nn"
+	"github.com/aixfoundry/gotorch/optim"
 
 	"github.com/aixfoundry/goyolo/cmd/internal/reg"
 	"github.com/aixfoundry/goyolo/train"
@@ -77,13 +78,22 @@ func main() {
 		}
 		b.M.Train(true)
 	}
-	var firstParam *gotorch.Tensor[float32]
+	// GPU 驻留训练的 SGD：无 weight-decay（gotorch GPU sgd 无 wd 设备
+	// 路径，显式 panic）；探针同配置
+	var params []*gotorch.Tensor[float32]
 	for _, p := range nn.Parameters[float32](b.Root) {
+		params = append(params, p)
+	}
+	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	var firstParam *gotorch.Tensor[float32]
+	for _, p := range params {
 		firstParam = p
 		break
 	}
 
 	step := func() error {
+		t0 := time.Now()
+		defer func() { fmt.Println("V4TIME total step:", time.Since(t0)) }()
 		if *mode == "infer" {
 			// v6/v7: ForwardRaw 驻留安全，解码在宿主（Fetch 后）
 			if ri, ok := any(b.M).(interface {
@@ -103,12 +113,20 @@ func main() {
 			_, err := inf.Forward(x)
 			return err
 		}
-		if _, total, err := b.Step(x, batches); err != nil {
-			return err
-		} else if err := total.Backward(nil); err != nil {
+		tl := time.Now()
+		_, total, err := b.Step(x, batches)
+		if err != nil {
 			return err
 		}
-		b.Opt().Step(nil)
+		fmt.Println("V4TIME fwd+loss:", time.Since(tl))
+		tb := time.Now()
+		if err := total.Backward(nil); err != nil {
+			return err
+		}
+		fmt.Println("V4TIME backward:", time.Since(tb))
+		tb = time.Now()
+		opt.Step(nil)
+		fmt.Println("V4TIME opt:", time.Since(tb))
 		return nil
 	}
 
