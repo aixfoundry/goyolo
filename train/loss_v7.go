@@ -3,6 +3,7 @@ package train
 import (
 	"fmt"
 	"math"
+	"os"
 
 	"github.com/aixfoundry/gotorch"
 )
@@ -142,20 +143,6 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 			t := &asg[k]
 			return ((t.b*nA+t.a)*chs+c)*hw + t.gj*w + t.gi
 		}
-		gather := func(cols []int) (*gotorch.Tensor[float32], error) {
-			idx := make([]int64, 0, n*len(cols))
-			for k := range asg {
-				for _, c := range cols {
-					idx = append(idx, int64(base(k, c)))
-				}
-			}
-			it, err := gotorch.New(idx, len(idx))
-			if err != nil {
-				return nil, err
-			}
-			return gotorch.IndexSelect(flat, 0, it)
-		}
-
 		// objectness: target plane with the detached IoU at assigned cells
 		objCol := make([]int64, 0, B*nA*hw)
 		for b := range B {
@@ -167,13 +154,64 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 				}
 			}
 		}
-		objIt, err := gotorch.New(objCol, len(objCol))
-		if err != nil {
-			return fail(err)
+		// 每 head 一次 IndexSelect RT（union 索引：obj 全枚举 + box + cls
+		// 行），RT 宿主往返按整张量取回整幅头图；合并后每头 1 次往返而非 3 次
+		clsCols := make([]int, l.NC)
+		for c := range clsCols {
+			clsCols[c] = 5 + c
 		}
-		objRaw, err := gotorch.IndexSelect(flat, 0, objIt)
-		if err != nil {
-			return fail(err)
+		gather := func(cols []int) []int64 {
+			idx := make([]int64, 0, n*len(cols))
+			for k := range asg {
+				for _, c := range cols {
+					idx = append(idx, int64(base(k, c)))
+				}
+			}
+			return idx
+		}
+		boxIdx := gather([]int{0, 1, 2, 3})
+		clsIdx := gather(clsCols)
+		union := append(append([]int64{}, objCol...), boxIdx...)
+		union = append(union, clsIdx...)
+		unionT, uerr := gotorch.New(union, len(union))
+		if uerr != nil {
+			return fail(uerr)
+		}
+		uni, uerr := gotorch.IndexSelect(flat, 0, unionT)
+		if uerr != nil {
+			return fail(uerr)
+		}
+		nObj := len(objCol)
+		if os.Getenv("V7DBG") != "" {
+			fmt.Println("V7DBG lvl", lvl, "nObj", nObj, "boxIdx", len(boxIdx), "clsIdx", len(clsIdx), "uni", uni.Numel(), "n", n)
+		}
+		objSeg, uerr := uni.Narrow(0, 0, nObj)
+		if uerr != nil {
+			return fail(uerr)
+		}
+		objRaw, uerr := objSeg.View(-1)
+		if uerr != nil {
+			return fail(uerr)
+		}
+		var pb, pc *gotorch.Tensor[float32]
+		if n > 0 {
+			boxSeg, uerr := uni.Narrow(0, nObj, len(boxIdx))
+			if uerr != nil {
+				return fail(uerr)
+			}
+			clsSeg, uerr := uni.Narrow(0, nObj+len(boxIdx), len(clsIdx))
+			if uerr != nil {
+				return fail(uerr)
+			}
+			pbv, perr := boxSeg.View(-1)
+			if perr != nil {
+				return fail(perr)
+			}
+			pcv, perr := clsSeg.View(-1)
+			if perr != nil {
+				return fail(perr)
+			}
+			pb, pc = pbv, pcv
 		}
 		objCol2, verr := objRaw.View(B, nA, hh, w)
 		if verr != nil {
@@ -181,10 +219,6 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 		}
 		tobj := make([]float32, B*nA*hw)
 		if n > 0 {
-			pb, err := gather([]int{0, 1, 2, 3})
-			if err != nil {
-				return fail(err)
-			}
 			pb2, verr := pb.View(n, 4)
 			if verr != nil {
 				return fail(verr)
@@ -280,14 +314,6 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 				tobj[(t.b*nA+t.a)*hw+t.gj*w+t.gi] = v32
 			}
 			// class targets + BCE over the assigned rows (smooth_BCE(0): cp 1, cn 0)
-			clsCols := make([]int, l.NC)
-			for c := range clsCols {
-				clsCols[c] = 5 + c
-			}
-			pc, err := gather(clsCols)
-			if err != nil {
-				return fail(err)
-			}
 			pc2, verr := pc.View(n, l.NC)
 			if verr != nil {
 				return fail(verr)
