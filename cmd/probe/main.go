@@ -28,6 +28,44 @@ type inferrer interface {
 	Forward(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
 }
 
+// hostVal 连续宿主张量的平坦视图（对拍辅助）。
+func hostVal(t *gotorch.Tensor[float32]) []float32 {
+	return t.Impl.Data[t.Impl.Offset : t.Impl.Offset+t.Impl.Numel]
+}
+
+// maxAbsVal 绝对值最大元素。
+func maxAbsVal(a []float32) float64 {
+	m := 0.0
+	for _, v := range a {
+		d := float64(v)
+		if d < 0 {
+			d = -d
+		}
+		if d > m {
+			m = d
+		}
+	}
+	return m
+}
+
+// maxAbsDiff 两序列逐元素最大绝对差。
+func maxAbsDiff(a, b []float32) float64 {
+	if len(a) != len(b) {
+		return 1e30
+	}
+	m := 0.0
+	for i := range a {
+		d := float64(a[i] - b[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > m {
+			m = d
+		}
+	}
+	return m
+}
+
 // step reports each probe stage; the first break exits with its location.
 func step(name string, err error) {
 	if err != nil {
@@ -41,6 +79,7 @@ func main() {
 	model := flag.String("model", "v8n", "registry key")
 	weights := flag.String("weights", "", "init weights path (default per model)")
 	mode := flag.String("mode", "infer", "infer|train")
+	graphFlag := flag.Bool("graph", false, "CUDA graph capture+replay inference (infer only; 失败显式回退逐算子)")
 	flag.Parse()
 	build, ok := reg.Registry()[*model]
 	if !ok {
@@ -58,14 +97,15 @@ func main() {
 		b.Imgsz = 640 // v8-family default
 	}
 	if *mode == "infer" {
-		probeInfer(b, *model)
+		probeInfer(b, *model, *graphFlag)
 		return
 	}
 	probeTrain(b, *model)
 }
 
-// probeInfer: resident forward feasibility + timing.
-func probeInfer(b reg.Build, model string) {
+// probeInfer: resident forward feasibility + timing. graph=true 时先捕获
+// 前向子图再回放计时；捕获失败打印原因并回退逐算子（宁可慢不可错）。
+func probeInfer(b reg.Build, model string, graph bool) {
 	b.M.Train(false)
 	if err := gpu.SwapParamsResident(b.Root); err != nil {
 		panic(err)
@@ -82,13 +122,26 @@ func probeInfer(b reg.Build, model string) {
 	if !ok {
 		panic(fmt.Errorf("model %q has no Forward", model))
 	}
-	run := func(x *gotorch.Tensor[float32]) error {
-		// v6/v7: ForwardRaw 驻留安全，解码在宿主（Fetch 后）
+	// rawForward = 纯网络前向（驻留入/驻留出），解码图外照旧。
+	rawForward := func(x *gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error) {
 		if ri, ok := any(b.M).(interface {
 			ForwardRaw(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
-			DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
 		}); ok {
-			raw, err := ri.ForwardRaw(x)
+			return ri.ForwardRaw(x)
+		}
+		return inf.Forward(x)
+	}
+	rawOnly := func(m any) bool {
+		_, ok := m.(interface {
+			ForwardRaw(*gotorch.Tensor[float32]) (*gotorch.Tensor[float32], error)
+			DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
+		})
+		return ok
+	}(b.M)
+	run := func(x *gotorch.Tensor[float32]) error {
+		// v6/v7: ForwardRaw 驻留安全，解码在宿主（Fetch 后）
+		if rawOnly {
+			raw, err := rawForward(x)
 			if err != nil {
 				return err
 			}
@@ -96,7 +149,9 @@ func probeInfer(b reg.Build, model string) {
 			if err != nil {
 				return err
 			}
-			ri.DecodeRaw(yh, 0.25, 0.45)
+			any(b.M).(interface {
+				DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
+			}).DecodeRaw(yh, 0.25, 0.45)
 			return nil
 		}
 		_, err := inf.Forward(x)
@@ -105,6 +160,64 @@ func probeInfer(b reg.Build, model string) {
 	for i := range 2 {
 		if err = run(x); err != nil {
 			panic(fmt.Errorf("forward %d: %w", i, err))
+		}
+	}
+	if graph {
+		exec, _, cerr := gpu.CaptureGraph(x, rawForward)
+		if cerr != nil {
+			fmt.Printf("graph capture FAILED (%v) — fallback eager\n", cerr)
+		} else {
+			defer exec.Free()
+			// 捕获窗只录制不执行：先回放一次，再与逐算子执行对拍
+			//（fp32 容差 2e-5；eager 参照在捕获后跑——同一 cublas
+			// workspace 下的同算法基线，排 workspace 切换噪声）。
+			y, err := exec.Replay(x)
+			if err != nil {
+				panic(fmt.Errorf("graph replay: %w", err))
+			}
+			gotHost, err := gpu.Fetch(y)
+			if err != nil {
+				panic(err)
+			}
+			refRaw, rerr := rawForward(x)
+			if rerr != nil {
+				panic(rerr)
+			}
+			refHost, err := gpu.Fetch(refRaw)
+			if err != nil {
+				panic(err)
+			}
+			md := maxAbsDiff(hostVal(refHost), hostVal(gotHost))
+			// eager 自身重跑对照：量化内核固有非确定性（atomic 归约等）
+			ref2Raw, _ := rawForward(x)
+			ref2Host, err := gpu.Fetch(ref2Raw)
+			if err != nil {
+				panic(err)
+			}
+			selfDiff := maxAbsDiff(hostVal(refHost), hostVal(ref2Host))
+			tol := 2e-5 + 1e-4*maxAbsVal(hostVal(refHost))
+			if md > tol {
+				panic(fmt.Sprintf("graph replay deviates beyond tol %g (maxdiff %g, eager-self %g, max|ref| %g)", tol, md, selfDiff, maxAbsVal(hostVal(refHost))))
+			}
+			fmt.Printf("graph captured — parity OK (maxdiff %g ≤ tol %.2g, eager-self %g) — timing 3 (%s @%d)\n", md, tol, selfDiff, model, b.Imgsz)
+			for i := range 3 {
+				t0 := time.Now()
+				y, err := exec.Replay(x)
+				if err != nil {
+					panic(err)
+				}
+				if rawOnly {
+					yh, err := gpu.Fetch(y)
+					if err != nil {
+						panic(err)
+					}
+					any(b.M).(interface {
+						DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
+					}).DecodeRaw(yh, 0.25, 0.45)
+				}
+				fmt.Printf("iter %d: %v\n", i, time.Since(t0))
+			}
+			return
 		}
 	}
 	fmt.Printf("GPU forward OK — timing 3 (%s @%d)\n", model, b.Imgsz)
