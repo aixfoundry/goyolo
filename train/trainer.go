@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/nn"
@@ -22,20 +23,23 @@ type Stepper func(x *gotorch.Tensor[float32], batches [][]Target) (items [3]floa
 
 // Config carries the trainer knobs (ultralytics-default values).
 type Config struct {
-	NC           int
-	Epochs       int
-	BatchSize    int
-	Lr0          float64 // initial lr
-	Lrf          float64 // final lr fraction (lr1 = Lr0·Lrf)
-	Momentum     float64
-	WeightDecay  float64
-	WarmupEpochs float64 // linear lr warmup over this many epochs
-	FlipP        float64 // horizontal flip probability
-	EMADecay     float64 // parameter EMA decay (0 disables; ultralytics uses 0.9999)
-	FreezeBN     bool    // keep BatchNorms in eval mode (v1: its "BNs" hold darknet conv biases, batch stats would corrupt them)
-	Seed         int64
-	OutDir       string // checkpoint directory (empty → no saving)
-	Log          io.Writer
+	NC             int
+	Epochs         int
+	BatchSize      int
+	Lr0            float64 // initial lr
+	Lrf            float64 // final lr fraction (lr1 = Lr0·Lrf)
+	Momentum       float64
+	WarmupMomentum float64 // warmup-start momentum, interp up to Momentum (torch warmup_momentum; 0 → 0.8)
+	WarmupBiasLr   float64 // warmup-start lr for the bias group, interp down to Lr0 (torch warmup_bias_lr; 0 → 0.1)
+	WeightDecay    float64
+	WarmupEpochs   float64 // linear lr warmup over this many epochs
+	FlipP          float64 // horizontal flip probability
+	EMADecay       float64 // parameter EMA decay (0 disables; ultralytics uses 0.9999)
+	FreezeBN       bool    // keep BatchNorms in eval mode (v1: its "BNs" hold darknet conv biases, batch stats would corrupt them)
+	Seed           int64
+	OutDir         string // checkpoint directory (empty → no saving)
+	Log            io.Writer
+	Gain           *E2EGain // dual-head versions: per-epoch o2m→o2o decay, advanced at each epoch end (nil elsewhere)
 }
 
 // Trainer trains a GateModel over a Dataset.
@@ -71,6 +75,12 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	if cfg.WarmupEpochs == 0 {
 		cfg.WarmupEpochs = 3
 	}
+	if cfg.WarmupMomentum == 0 {
+		cfg.WarmupMomentum = 0.8
+	}
+	if cfg.WarmupBiasLr == 0 {
+		cfg.WarmupBiasLr = 0.1
+	}
 	if cfg.Seed == 0 {
 		cfg.Seed = 1
 	}
@@ -84,23 +94,16 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	}
 	t.Model.Train(!cfg.FreezeBN)
 
-	var params []*gotorch.Tensor[float32]
-	for _, p := range t.Model.Parameters() {
-		params = append(params, p)
-	}
 	opt := t.Opt
 	if opt == nil {
-		opt = optim.NewSGD(params, optim.WithLR(cfg.Lr0), optim.WithMomentum(cfg.Momentum),
-			optim.WithWeightDecay(cfg.WeightDecay))
+		opt = NewSGD(t.Model, cfg)
 	}
 
 	n := len(t.Data.Samples)
 	stepsPerEpoch := (n + cfg.BatchSize - 1) / cfg.BatchSize
-	warmupSteps := int(cfg.WarmupEpochs * float64(stepsPerEpoch))
+	// torch _get_warmup_iterations: min(warmup_epochs, epochs-1), rounded
+	warmupSteps := int(math.Round(math.Min(cfg.WarmupEpochs, math.Max(float64(cfg.Epochs-1), 0)) * float64(stepsPerEpoch)))
 	totalSteps := cfg.Epochs * stepsPerEpoch
-	if warmupSteps > totalSteps {
-		warmupSteps = 0
-	}
 	rng := rand.New(rand.NewSource(cfg.Seed))
 	step := 0
 	lr := cfg.Lr0
@@ -115,16 +118,27 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		var count int
 		for start := 0; start < n; start += cfg.BatchSize {
 			end := min(start+cfg.BatchSize, n)
-			// warmup: linear ramp to Lr0; then linear decay to Lr0·Lrf
-			lr := cfg.Lr0
+			// warmup: lr ramp, momentum ramp and the bias group's own lr
+			// interp (torch _do_train warmup段: bias 0.1→lr0 向下插值, 其余
+			// lr 0→lr0, momentum 0.8→momentum); then linear decay to Lr0·Lrf
+			lr, mom := cfg.Lr0, cfg.Momentum
+			biasLr := -1.0
 			if step < warmupSteps {
-				lr = cfg.Lr0 * (0.01 + 0.99*float64(step)/math.Max(float64(warmupSteps), 1))
+				f := float64(step) / math.Max(float64(warmupSteps), 1)
+				lr = cfg.Lr0 * (0.01 + 0.99*f)
+				mom = cfg.WarmupMomentum + (cfg.Momentum-cfg.WarmupMomentum)*f
+				biasLr = cfg.WarmupBiasLr + (cfg.Lr0-cfg.WarmupBiasLr)*f
 			} else {
 				frac := float64(step-warmupSteps) / math.Max(float64(totalSteps-warmupSteps), 1)
 				lr = cfg.Lr0 * (1 + (cfg.Lrf-1)*frac)
 			}
-			for i := range opt.Groups() {
-				opt.Groups()[i].LR = lr
+			groups := opt.Groups()
+			for i := range groups {
+				groups[i].LR = lr
+				groups[i].Momentum = mom
+			}
+			if biasLr >= 0 && len(groups) > 1 { // group 0 = bias (NewSGD layout)
+				groups[0].LR = biasLr
 			}
 			x, batches, err := t.Data.Batch(idx[start:end], BatchOptions{FlipP: cfg.FlipP, Seed: cfg.Seed + int64(step)})
 			if err != nil {
@@ -150,6 +164,9 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		}
 		mean := [3]float64{sums[0] / float64(count), sums[1] / float64(count), sums[2] / float64(count)}
 		history = append(history, mean)
+		if cfg.Gain != nil { // torch on_train_epoch_end: criterion.update()
+			cfg.Gain.Update()
+		}
 		if cfg.Log != nil {
 			fmt.Fprintf(cfg.Log, "epoch %d/%d lr %.4g loss %.4f (box %.4f cls %.4f aux %.4f)\n",
 				epoch+1, cfg.Epochs, lr, mean[0]+mean[1]+mean[2], mean[0], mean[1], mean[2])
@@ -235,3 +252,47 @@ func Resume(m *nn.Module[float32], opt *optim.SGD[float32], path string) error {
 func shuffled(n int, rng *rand.Rand) []int {
 	return rng.Perm(n)
 }
+
+// NewSGD builds the trainer's SGD over the model parameters in the official
+// two-group split — group 0 bias (any param named "*bias*"), group 1 the
+// rest — so the warmup can ramp the bias lr separately (torch
+// build_optimizer g[2]; weight decay stays on both groups as before).
+func NewSGD(m Trainable, cfg Config) *optim.SGD[float32] {
+	bias, rest := splitParams(m)
+	return optim.NewSGDGroups(
+		optim.Hyper{LR: cfg.Lr0, Momentum: cfg.Momentum, WeightDecay: cfg.WeightDecay},
+		[]optim.ParamGroup[float32]{{Params: bias}, {Params: rest}})
+}
+
+// splitParams partitions the named parameters into the bias group and the
+// rest (torch: `elif "bias" in fullname`).
+func splitParams(m Trainable) (bias, rest []*gotorch.Tensor[float32]) {
+	for name, p := range m.Parameters() {
+		if strings.Contains(name, "bias") {
+			bias = append(bias, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	return bias, rest
+}
+
+// E2EGain carries the official E2ELoss gain schedule for dual-head versions:
+// the one2many weight decays linearly 0.8→final 0.1 over the epochs, the
+// one2one weight is its complement (loss.py E2ELoss.decay:
+// max(1−updates/max(epochs−1,1),0)·0.7+0.1). torch advances it once per
+// epoch (trainer.py on_train_epoch_end criterion.update(); resume restores
+// updates=start_epoch), so epoch 0 trains at the init 0.8/0.2.
+type E2EGain struct {
+	Epochs int
+	epoch  int
+}
+
+// Weights returns the current (o2m, o2o) loss weights.
+func (g *E2EGain) Weights() (o2m, o2o float64) {
+	w := math.Max(1-float64(g.epoch)/math.Max(float64(g.Epochs-1), 1), 0)*(0.8-0.1) + 0.1
+	return w, 1 - w
+}
+
+// Update advances the schedule one epoch.
+func (g *E2EGain) Update() { g.epoch++ }

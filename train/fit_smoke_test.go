@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/aixfoundry/gotorch"
-	"github.com/aixfoundry/gotorch/optim"
 
 	v8 "github.com/aixfoundry/goyolo/v8"
 )
@@ -144,7 +143,7 @@ func TestFitSmoke(t *testing.T) {
 	for _, p := range m2.Parameters() {
 		params = append(params, p)
 	}
-	opt2 := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937), optim.WithWeightDecay(0.0005))
+	opt2 := NewSGD(m2, Config{Lr0: 0.01, Momentum: 0.937, WeightDecay: 0.0005})
 	if err := Resume(&m2.Module, opt2, ck); err != nil {
 		t.Fatal(err)
 	}

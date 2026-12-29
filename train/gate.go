@@ -511,8 +511,11 @@ func RunGateE2E(t *testing.T, load func() (GateDualModel, error), p GatePaths) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// torch E2ELoss: total = 0.8·one2many + 0.2·one2one (its returned
-		// detach items are the one2one branch's — the golden json stores those)
+		// torch E2ELoss: total = 0.8·one2many + 0.2·one2one. The golden is
+		// exported from a fresh criterion whose update() never runs, so the
+		// init gains are pinned here; the official per-epoch decay lives in
+		// train.E2EGain (Trainer path only). Its returned
+		// detach items are the one2one branch's — the golden json stores those
 		wOM, err := totalOM.MulS(0.8)
 		if err != nil {
 			t.Fatal(err)

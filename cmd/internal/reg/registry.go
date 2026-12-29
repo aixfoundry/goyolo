@@ -45,17 +45,14 @@ type Build struct {
 	Step     Stepper
 	Root     *nn.Module[float32]
 	Opt      func() *optim.SGD[float32]
-	Imgsz    int  // native training input size (dataset letterbox target)
-	FreezeBN bool // v1: darknet conv biases masquerade as BN params
+	Imgsz    int            // native training input size (dataset letterbox target)
+	FreezeBN bool           // v1: darknet conv biases masquerade as BN params
+	Gain     *train.E2EGain // dual-head versions: per-epoch o2m→o2o decay (cmd/train sets Epochs)
 }
 
 // newOpt builds the ultralytics-default SGD over a model's parameters.
 func NewOpt(m Trainable) *optim.SGD[float32] {
-	var params []*gotorch.Tensor[float32]
-	for _, p := range m.Parameters() {
-		params = append(params, p)
-	}
-	return optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937), optim.WithWeightDecay(0.0005))
+	return train.NewSGD(m, train.Config{Lr0: 0.01, Momentum: 0.937, WeightDecay: 0.0005})
 }
 
 // registry wires each supported version.
@@ -326,9 +323,11 @@ func v13Build(size string) func(nc int, weights string) (Build, error) {
 	}
 }
 
-// e2eStep wraps ForwardTrainDual with the E2ELoss sum: one2many ×0.8 plus
-// one2one ×0.2 (the one2one branch runs on detached features).
-func e2eStep(m e2eModel, nc, regMax int) Stepper {
+// e2eStep wraps ForwardTrainDual with the E2ELoss sum: one2many ×o2m plus
+// one2one ×o2o (the one2one branch runs on detached features). gain carries
+// the official per-epoch decay schedule; nil pins the init 0.8/0.2 (the
+// fresh-criterion weighting the train gates are pinned to).
+func e2eStep(m e2eModel, nc, regMax int, gain *train.E2EGain) Stepper {
 	om := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	oo := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	oo.SetTopk(7, 1)
@@ -345,11 +344,15 @@ func e2eStep(m e2eModel, nc, regMax int) Stepper {
 		if err != nil {
 			return [3]float64{}, nil, err
 		}
-		wOM, err := totalOM.MulS(0.8)
+		o2m, o2o := 0.8, 0.2
+		if gain != nil {
+			o2m, o2o = gain.Weights()
+		}
+		wOM, err := totalOM.MulS(float32(o2m))
 		if err != nil {
 			return [3]float64{}, nil, err
 		}
-		wOO, err := totalOO.MulS(0.2)
+		wOO, err := totalOO.MulS(float32(o2o))
 		if err != nil {
 			return [3]float64{}, nil, err
 		}
@@ -376,7 +379,8 @@ func v10Build() func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		return Build{M: m, Step: e2eStep(m, nc, 16), Root: &m.Module, Opt: func() *optim.SGD[float32] { return NewOpt(m) }}, nil
+		gain := &train.E2EGain{}
+		return Build{M: m, Step: e2eStep(m, nc, 16, gain), Root: &m.Module, Opt: func() *optim.SGD[float32] { return NewOpt(m) }, Gain: gain}, nil
 	}
 }
 
@@ -386,7 +390,8 @@ func v26Build() func(nc int, weights string) (Build, error) {
 		if err != nil {
 			return Build{}, err
 		}
-		return Build{M: m, Step: e2eStep(m, nc, 1), Root: &m.Module, Opt: func() *optim.SGD[float32] { return NewOpt(m) }}, nil
+		gain := &train.E2EGain{}
+		return Build{M: m, Step: e2eStep(m, nc, 1, gain), Root: &m.Module, Opt: func() *optim.SGD[float32] { return NewOpt(m) }, Gain: gain}, nil
 	}
 }
 

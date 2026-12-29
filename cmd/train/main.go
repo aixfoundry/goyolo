@@ -79,7 +79,11 @@ func main() {
 			WarmupEpochs: *warmup, FlipP: *flip, EMADecay: *ema,
 			FreezeBN: b.FreezeBN,
 			Seed:     1, OutDir: *out, Log: os.Stdout,
+			Gain: b.Gain,
 		},
+	}
+	if b.Gain != nil {
+		b.Gain.Epochs = *epochs
 	}
 	if *resume != "" {
 		opt := b.Opt()
