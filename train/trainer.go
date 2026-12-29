@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/aixfoundry/gotorch"
@@ -196,6 +197,12 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	return history, nil
 }
 
+// optLayoutKey marks checkpoints written since the bias-first dual param
+// group layout (trainer NewSGD). Its absence means a pre-dual checkpoint:
+// flat single-group momentum indices over the module's prefix-ordered
+// params, remapped by name on resume.
+const optLayoutKey = "opt.layout"
+
 // saveCheckpoint writes the model state plus the SGD momentum buffers so
 // training resumes exactly (the momentum buffer is the only SGD state).
 func (t *Trainer) saveCheckpoint(opt *optim.SGD[float32], path string) error {
@@ -209,6 +216,11 @@ func (t *Trainer) saveCheckpoint(opt *optim.SGD[float32], path string) error {
 	for name, buf := range opt.StateDict() {
 		entries["opt."+name] = buf
 	}
+	marker, err := gotorch.New([]float32{1}, 1) // 1 = bias-first dual-group layout
+	if err != nil {
+		return err
+	}
+	entries[optLayoutKey] = marker
 	f, err := os.Create(path)
 	if err != nil {
 		return err
@@ -222,6 +234,13 @@ func (t *Trainer) saveCheckpoint(opt *optim.SGD[float32], path string) error {
 
 // Resume loads a checkpoint written by saveCheckpoint into the model root
 // module and optimizer (the optimizer receives only the momentum entries).
+//
+// Layout compatibility: marker-less (pre-dual-group) checkpoints carry flat
+// momentum indices over the module's prefix-ordered params; those are
+// remapped onto the live bias-first split by name (parameter order is state
+// order in both layouts). A remap or load failure falls through to a strict
+// direct load so mismatched layouts stay an explicit error — never silent
+// misplacement.
 func Resume(m *nn.Module[float32], opt *optim.SGD[float32], path string) error {
 	st, err := goyolo.LoadSafetensorsFile[float32](path)
 	if err != nil {
@@ -229,8 +248,19 @@ func Resume(m *nn.Module[float32], opt *optim.SGD[float32], path string) error {
 	}
 	params := map[string]any{}
 	optEntries := optim.StateDict{}
+	layout := float32(0) // 0 = no marker (pre-dual checkpoint)
 	for k, v := range st {
 		if len(k) > 4 && k[:4] == "opt." {
+			if k[4:] == optLayoutKey[4:] {
+				mt, ok := v.(*gotorch.Tensor[float32])
+				if !ok || mt == nil {
+					return fmt.Errorf("resume %s: malformed optimizer layout marker %T", path, v)
+				}
+				if layout, err = mt.Item(); err != nil {
+					return err
+				}
+				continue
+			}
 			optEntries[k[4:]] = v
 			continue
 		}
@@ -239,12 +269,73 @@ func Resume(m *nn.Module[float32], opt *optim.SGD[float32], path string) error {
 	if err := goyolo.LoadStateTensorsLenient(m, params); err != nil {
 		return err
 	}
-	if len(optEntries) > 0 {
-		if err := opt.LoadStateDict(optim.StateDict(optEntries)); err != nil {
-			return err
+	if len(optEntries) == 0 {
+		return nil
+	}
+	if layout >= 1 { // current bias-first dual-group layout
+		return opt.LoadStateDict(optEntries)
+	}
+	// Pre-marker checkpoint: either a legacy flat single-group state or a
+	// transitional dual-group file written before the marker existed. Try
+	// the legacy remap first — LoadStateDict's strict shape validation
+	// rejects a mis-detected layout (a dual-group file's first entry is a
+	// bias-shaped buffer, the legacy read expects the first weight) — then
+	// fall back to the direct load.
+	sd, remapErr := remapLegacySGDState(m, optEntries)
+	if remapErr == nil {
+		if err := opt.LoadStateDict(sd); err == nil {
+			return nil
 		}
 	}
+	if err := opt.LoadStateDict(optEntries); err != nil {
+		if remapErr != nil {
+			return fmt.Errorf("resume %s: not legacy flat state (%v), direct load failed: %w", path, remapErr, err)
+		}
+		return fmt.Errorf("resume %s: %w", path, err)
+	}
 	return nil
+}
+
+// remapLegacySGDState reindexes a pre-dual-layout checkpoint's SGD momentum
+// entries onto the bias-first split. The legacy state is flat over the
+// module's prefix-ordered params (single group, Parameters() order);
+// same-named params map 1:1, so flat position i is the i-th prefix-order
+// param and its new index is its position in bias+rest order.
+func remapLegacySGDState(m *nn.Module[float32], sd optim.StateDict) (optim.StateDict, error) {
+	var names []string
+	for name := range m.Parameters() {
+		names = append(names, name)
+	}
+	biasCount := 0
+	for _, name := range names {
+		if strings.Contains(name, "bias") { // train.NewSGD split rule
+			biasCount++
+		}
+	}
+	biasPos, restPos := 0, 0
+	newIdx := make([]int, len(names))
+	for i, name := range names {
+		if strings.Contains(name, "bias") { // train.NewSGD split rule
+			newIdx[i] = biasPos
+			biasPos++
+		} else {
+			newIdx[i] = biasCount + restPos
+			restPos++
+		}
+	}
+	out := make(optim.StateDict, len(sd))
+	for k, v := range sd {
+		idxStr, field, ok := strings.Cut(k, ".")
+		if !ok {
+			return nil, fmt.Errorf("legacy state: malformed name %q", k)
+		}
+		i, err := strconv.Atoi(idxStr)
+		if err != nil || i < 0 || i >= len(names) {
+			return nil, fmt.Errorf("legacy state %q: index out of range for %d params", k, len(names))
+		}
+		out[fmt.Sprintf("%d.%s", newIdx[i], field)] = v
+	}
+	return out, nil
 }
 
 // shuffled returns a seeded index permutation (deterministic augmentation
