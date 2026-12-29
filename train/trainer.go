@@ -257,11 +257,22 @@ func shuffled(n int, rng *rand.Rand) []int {
 // two-group split — group 0 bias (any param named "*bias*"), group 1 the
 // rest — so the warmup can ramp the bias lr separately (torch
 // build_optimizer g[2]; weight decay stays on both groups as before).
+//
+// Official semantics (ultralytics engine/trainer.py build_optimizer, SGD
+// branch): optim_args = {lr, momentum, nesterov: True}; the bias group
+// carries no weight_decay key → torch default 0; the weight group carries
+// decay=hyp.weight_decay. Momentum defaults to 0.937 (default.yaml).
+// Defaults are built with optim.Defaults so the set-mask carries them —
+// struct-literal Hyper fields are treated as inherited and would be dropped.
 func NewSGD(m Trainable, cfg Config) *optim.SGD[float32] {
 	bias, rest := splitParams(m)
 	return optim.NewSGDGroups(
-		optim.Hyper{LR: cfg.Lr0, Momentum: cfg.Momentum, WeightDecay: cfg.WeightDecay},
-		[]optim.ParamGroup[float32]{{Params: bias}, {Params: rest}})
+		optim.Defaults(optim.WithLR(cfg.Lr0), optim.WithMomentum(cfg.Momentum),
+			optim.WithWeightDecay(cfg.WeightDecay), optim.WithNesterov(true)),
+		[]optim.ParamGroup[float32]{
+			optim.Group(bias, optim.WithWeightDecay(0)), // build_optimizer g[2]: bias (no decay)
+			{Params: rest}, // g[0]: weight (decay)
+		})
 }
 
 // splitParams partitions the named parameters into the bias group and the
