@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aixfoundry/gotorch"
@@ -565,11 +566,13 @@ func probeTrainV7(raw interface {
 }
 
 // probeTrainE2E is probeTrain for end-to-end dual-head models (v10/v26):
-// total = 0.8·one2many + 0.2·one2one (torch E2ELoss weighting).
+// total = o2m·one2many + o2o·one2one (torch E2ELoss weighting).
 func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
-	// E2E loss 量级大（om cls ~3），lr=0.01 动量链会梯度爆炸——探针走
-	// RunGateE2E 的稳态 lr 1e-4（smoke 只验证链路驻留与有限性）
-	const e2eLr = 1e-4
+	// 官方 E2E 动力学不再绕行：lr0=0.01 常数 + momentum 0.937 会梯度爆炸
+	// NaN，根因是缺 ultralytics warmup（engine/trainer.py warmup 段：bias lr
+	// 0.1→lr0 向下插值、其余 lr 0→lr0、momentum 0.8→0.937）。3 步 smoke 即
+	// warmup 初段 interp（nw=3），两参数组按 train.NewSGD 的 bias/rest 拆分。
+	const lr0, momEnd, warmupBiasLr, nw = 0.01, 0.937, 0.1, 3.0
 	box, cls, _, _, _, err := gd.ForwardTrainDual(xr)
 	step("ForwardTrainDual(resident-in)", err)
 	// 同步定位：前向尾内核的异步 ILLEGAL_ADDRESS 会在首个 D2H 浮出
@@ -592,11 +595,16 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 	lossOO := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	lossOO.SetTopk(7, 1)
 	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
-	var params []*gotorch.Tensor[float32]
-	for _, p := range nn.Parameters[float32](b.Root) {
-		params = append(params, p)
+	var bias, rest []*gotorch.Tensor[float32]
+	for name, p := range gd.Parameters() {
+		if strings.Contains(name, "bias") {
+			bias = append(bias, p)
+		} else {
+			rest = append(rest, p)
+		}
 	}
-	opt := optim.NewSGD(params, optim.WithLR(e2eLr), optim.WithMomentum(0.937))
+	opt := optim.NewSGDGroups(optim.Hyper{LR: lr0, Momentum: momEnd},
+		[]optim.ParamGroup[float32]{{Params: bias}, {Params: rest}})
 	e2eStep := func(box, cls, box2, cls2 *gotorch.Tensor[float32], shapes [][2]int, st int) error {
 		itemsOM, totalOM, err := lossOM.Loss(box, cls, shapes, targets)
 		if err != nil {
@@ -631,6 +639,13 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 		return nil
 	}
 	for st := 1; st <= 3; st++ {
+		f := float64(st-1) / nw
+		mom := 0.8 + (momEnd-0.8)*f
+		for i := range opt.Groups() {
+			opt.Groups()[i].LR = lr0 * f
+			opt.Groups()[i].Momentum = mom
+		}
+		opt.Groups()[0].LR = warmupBiasLr + (lr0-warmupBiasLr)*f // bias 向下 interp
 		box, cls, box2, cls2, shapes, err := gd.ForwardTrainDual(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrainDual step %d: %v\n", st, err)
