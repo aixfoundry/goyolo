@@ -9,7 +9,9 @@ package main
 import (
 	"flag"
 	"fmt"
+	"iter"
 	"math"
+	"math/rand"
 	"os"
 	"strings"
 	"time"
@@ -231,7 +233,57 @@ func probeInfer(b reg.Build, model string, graph bool) {
 	}
 }
 
+// randnInput builds a seeded-standard-normal input [1,3,sz,sz] — probe 用
+// 确定性随机输入（种子固定跨机一致），避免全零输入的退化动力学。
+func randnInput(sz int) (*gotorch.Tensor[float32], error) {
+	rng := rand.New(rand.NewSource(0))
+	x := make([]float32, 1*3*sz*sz)
+	for i := range x {
+		x[i] = float32(rng.NormFloat64())
+	}
+	return gotorch.New(x, 1, 3, sz, sz)
+}
+
+// setWarmup applies the ultralytics warmup interp at iteration ni over
+// nw=3 (bias lr 0.1→lr0 向下、其余 lr 0→lr0、momentum 0.8→0.937)：组 0 是
+// bias 组，与 engine/trainer.py warmup 段同式。f 已钳到 ≤1——warmup 之后
+// 保持 lr0/0.937，不再线性外插。
+func setWarmup(opt *optim.SGD[float32], ni float64) {
+	const lr0, momEnd, warmupBiasLr, nw = 0.01, 0.937, 0.1, 3.0
+	f := ni / nw
+	if f > 1 {
+		f = 1
+	}
+	g := opt.Groups()
+	for i := range g {
+		g[i].LR = lr0 * f
+		g[i].Momentum = 0.8 + (momEnd-0.8)*f
+	}
+	if len(g) > 1 {
+		g[0].LR = warmupBiasLr + (lr0-warmupBiasLr)*f
+	}
+}
+
+// buildDualSGD builds the official dual-group SGD over a model's parameters
+// (group 0 bias 免 decay，group 1 the rest)；GPU 可用的 momentum 形态。
+func buildDualSGD(params iter.Seq2[string, *gotorch.Tensor[float32]]) *optim.SGD[float32] {
+	var bias, rest []*gotorch.Tensor[float32]
+	for name, p := range params {
+		if strings.Contains(name, "bias") {
+			bias = append(bias, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	return optim.NewSGDGroups(optim.Hyper{LR: 0.01, Momentum: 0.937},
+		[]optim.ParamGroup[float32]{{Params: bias}, {Params: rest}})
+}
+
 // probeTrain: staged resident-training chain locator (64² smoke shapes).
+// 输入用种子化 randn 而非全零：零图让同层所有空间位置预测逐位相同，TAL
+// aligner 指标跨层并列，topk 选择落在刀刃上——内核 ±1e-6 噪声即可翻转
+// 正样本集合，loss/梯度在步间跳变一个量级（v8n/v10n/v26n cls NaN 的探针
+// 域根因之一）。randn 让预测位置可分，动力学对齐真实训练。
 func probeTrain(b reg.Build, model string) {
 	b.Imgsz = 64
 	b.M.Train(true)
@@ -245,7 +297,7 @@ func probeTrain(b reg.Build, model string) {
 	}
 	step("EnableGrad", nil)
 
-	xh, err := gotorch.New(make([]float32, 1*3*b.Imgsz*b.Imgsz), 1, 3, b.Imgsz, b.Imgsz)
+	xh, err := randnInput(b.Imgsz)
 	if err != nil {
 		panic(err)
 	}
@@ -307,12 +359,13 @@ func probeTrain(b reg.Build, model string) {
 	nc := reg.DefaultNC(model)
 	loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
-	var params []*gotorch.Tensor[float32]
-	for _, p := range nn.Parameters[float32](b.Root) {
-		params = append(params, p)
-	}
-	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	// 官方 warmup 三件套 + bias/rest 双组——v8n 分支此前是常数 lr/momentum
+	// 单组，一步即满幅更新，与 E2E 分支（b20b5ee）不一致。SGD 走 momentum
+	// 形态：gotorch GPU SGD 无 wd/nesterov 设备路径（显式 panic），3 步
+	// smoke 内二者对动力学影响可忽略，warmup 才是主导项
+	opt := buildDualSGD(gm.Parameters())
 	for st := 1; st <= 3; st++ {
+		setWarmup(opt, float64(st-1))
 		box, cls, _, err := gm.ForwardTrain(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
@@ -568,11 +621,10 @@ func probeTrainV7(raw interface {
 // probeTrainE2E is probeTrain for end-to-end dual-head models (v10/v26):
 // total = o2m·one2many + o2o·one2one (torch E2ELoss weighting).
 func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorch.Tensor[float32]) {
-	// 官方 E2E 动力学不再绕行：lr0=0.01 常数 + momentum 0.937 会梯度爆炸
-	// NaN，根因是缺 ultralytics warmup（engine/trainer.py warmup 段：bias lr
-	// 0.1→lr0 向下插值、其余 lr 0→lr0、momentum 0.8→0.937）。3 步 smoke 即
-	// warmup 初段 interp（nw=3），两参数组按 train.NewSGD 的 bias/rest 拆分。
-	const lr0, momEnd, warmupBiasLr, nw = 0.01, 0.937, 0.1, 3.0
+	// 官方 E2E 动力学：lr0=0.01 常数 + momentum 0.937 会梯度爆炸 NaN，根因
+	// 是缺 ultralytics warmup（engine/trainer.py warmup 段）。3 步 smoke 即
+	// warmup 初段 interp（nw=3，经 setWarmup 统一施加），两参数组按
+	// train.NewSGD 的 bias/rest 拆分。输入退化动力学见 probeTrain 注释。
 	box, cls, _, _, _, err := gd.ForwardTrainDual(xr)
 	step("ForwardTrainDual(resident-in)", err)
 	// 同步定位：前向尾内核的异步 ILLEGAL_ADDRESS 会在首个 D2H 浮出
@@ -595,16 +647,7 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 	lossOO := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	lossOO.SetTopk(7, 1)
 	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
-	var bias, rest []*gotorch.Tensor[float32]
-	for name, p := range gd.Parameters() {
-		if strings.Contains(name, "bias") {
-			bias = append(bias, p)
-		} else {
-			rest = append(rest, p)
-		}
-	}
-	opt := optim.NewSGDGroups(optim.Hyper{LR: lr0, Momentum: momEnd},
-		[]optim.ParamGroup[float32]{{Params: bias}, {Params: rest}})
+	opt := buildDualSGD(gd.Parameters())
 	e2eStep := func(box, cls, box2, cls2 *gotorch.Tensor[float32], shapes [][2]int, st int) error {
 		itemsOM, totalOM, err := lossOM.Loss(box, cls, shapes, targets)
 		if err != nil {
@@ -639,13 +682,6 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 		return nil
 	}
 	for st := 1; st <= 3; st++ {
-		f := float64(st-1) / nw
-		mom := 0.8 + (momEnd-0.8)*f
-		for i := range opt.Groups() {
-			opt.Groups()[i].LR = lr0 * f
-			opt.Groups()[i].Momentum = mom
-		}
-		opt.Groups()[0].LR = warmupBiasLr + (lr0-warmupBiasLr)*f // bias 向下 interp
 		box, cls, box2, cls2, shapes, err := gd.ForwardTrainDual(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrainDual step %d: %v\n", st, err)
