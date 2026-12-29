@@ -3,7 +3,6 @@ package train
 import (
 	"math"
 	"math/rand"
-	"os"
 	"runtime/debug"
 	"testing"
 
@@ -14,8 +13,8 @@ import (
 // TestV4GPUvsHostDebug compares the resident loss path against the host
 // path on identical inputs (probe 64² smoke geometry).
 func TestV4GPUvsHostDebug(t *testing.T) {
-	if os.Getenv("V4_LOSS_GPU") == "" {
-		t.Skip("驻留 loss 梯度对拍依赖 gotorch GPU backward 时序（异步流水线重构期间不稳定）；V4_LOSS_GPU=1 启用")
+	if !gpu.Available() {
+		t.Skip("no GPU")
 	}
 	nc := 80
 	anchors := []float64{12, 16, 19, 36, 40, 28, 36, 75, 76, 55, 72, 146, 142, 110, 192, 243, 459, 401}
