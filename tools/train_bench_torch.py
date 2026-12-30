@@ -2,7 +2,7 @@
 """torch 侧 COCO128 收敛对比基线（gotorch docs/bench_matrix.md 训练收敛对比）。
 
 口径（两侧共同约定，见 bench_matrix "训练收敛对比"）：
-  - 数据 COCO128（train==val 同 128 图），epochs 10（用户裁决压缩时长；
+  - 数据 COCO128（train==val 同 128 图），epochs 10（压缩时长口径；
     mAP 绝对值相应降低但两侧可比），batch 16，imgsz 640
   - optimizer=SGD（显式，避免 auto 在小迭代数下选 AdamW），lr0=0.01，
     lrf=0.01，momentum=0.937，weight_decay=0.0005，nesterov=True（SGD 分支固定），
@@ -35,6 +35,8 @@ def main():
     ap.add_argument('-epochs', type=int, default=10)
     ap.add_argument('-batch', type=int, default=16)
     ap.add_argument('-imgsz', type=int, default=640)
+    ap.add_argument('-close-mosaic', type=int, default=10,
+                    help='close_mosaic value (-1 keeps mosaic on throughout)')
     ap.add_argument('-out', default='runs/torch_v8n')
     args = ap.parse_args()
     # project 必须绝对路径：ultralytics 对相对 project 会改写到 settings 的
@@ -46,7 +48,7 @@ def main():
     m.train(
         data=args.data, epochs=args.epochs, batch=args.batch, imgsz=args.imgsz,
         optimizer='SGD', lr0=0.01, lrf=0.01, momentum=0.937, weight_decay=0.0005,
-        warmup_epochs=3, amp=False, seed=0, val=True,
+        warmup_epochs=3, amp=False, seed=0, val=True, close_mosaic=args.close_mosaic,
         project=args.out, name='train', exist_ok=True, workers=8,
     )
     total = time.time() - t0

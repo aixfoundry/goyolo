@@ -208,7 +208,7 @@ balance = [4.0, 1.0, 0.4]（3 头）; autobalance False; ssi 0
   fp64 全程（v7 教训）；**exporter 需先无参跑一次只写 gate_input（随机输入），
   再 V6_DUMP 用同一输入 dump**，否则 dump 的头与 golden 输入错位
 - ForwardTrain 必须走图内 Reshape/Transpose/Cat 拼 [B,A,C]——用 Data() 拷贝
-  再 New() 会切断 autograd 图（phase2 断图的根因）
+  再 New() 会切断 autograd 图（中途一版实现的断图根因）
 - gotorch bug（v6 期间发现，commit 7abc891）：七个逐元素 loss backward 在
   ReduceNone 下用标量 seed=1 丢弃上游梯度——BCE(probs) 图内乘 weight 时
   VFL 梯度整体错；seedAt helper 逐元素取上游，weight 参数路径一直是对的
