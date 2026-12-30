@@ -180,6 +180,27 @@ ultralytics 默认增强全套（mosaic/affine/HSV/flipud 逐字转录）后，�
 | v10n | torch cuda | 51.8s | 2.7s | 1.285 / 1.296 / 1.138 | 0.759 | 0.580 |
 | v10n | goyolo gpu | 2169.2s | 216.9s | 2.247 / 2.375 / 2.307 | 0.6799 | 0.5362 |
 
+**训练耗时优化后重测（2026-12-30 第二轮，驻留 Cat scatter 内核 + b 2D
+广播 StridedBatched GEMM + Alloc OOM 重试，gotorch 50bb220..de6088f）**：
+口径与上表完全一致（同数据/超参/增强/-close-mosaic -1，每作业独占一卡，
+v10n GPU3 与 llama-server 共卡但 util=0 背景）：
+
+| 版本 | 方 | 总时长 | 每 epoch（均值） | 末 epoch 训练损失 box/cls/dfl | mAP50 | mAP50-95 |
+|---|---|---:|---:|---|---:|---:|
+| v8n | goyolo gpu | 159.4s | 15.9s | 0.999 / 1.057 / 1.146 | 0.6904 | 0.5546 |
+| v10n | goyolo gpu | 206.7s | 20.7s | 2.285 / 2.361 / 2.323 | 0.6611 | 0.5250 |
+
+v8n 7.2×、v10n 10.5×提速；mAP 与基线同带（v8n +0.004/+0.011、v10n
+−0.019/−0.011，10ep 短窗波动量级；goyolo cmd/eval -labels 同口径，
+last 行：v8n 0.6914/0.5551、v10n 0.6609/0.5251）。单步分解（v8n b16
+640² probe）：fwd+loss 8.88s→0.55s、backward 7.46s→0.42s、optimizer
+5ms→4ms——瓶颈原为驻留 Cat 的宿主中转整缓冲 PCIe 往返（16 次×346ms）
+与 loss 分配 GEMM 的逐批 134400 次微 GEMM launch（1.42s），均为 per-op
+CPU/PCIe 开销而非内核时长（CUDA Graph 推理 6.9ms 跑全图的既有结论
+再次佐证）。梯度侧 gb 归约保持逐批 β 累加序——批量归约版数值在 parity
+容差内但浮点加法顺序变化经多 epoch 混沌放大轨迹分叉（「容差内 ≠ 训练
+等价」实例，记录备查）。
+
 （torch mAP 为训练器 final val：EMA 权重 + rect batch；rect=False 方形
 letterbox 追加轮——与 goyolo cmd/eval 同口径：v8n 0.748/0.565、v10n
 0.754/0.570。goyolo mAP 为 cmd/eval -labels on last_ema：v8n last
