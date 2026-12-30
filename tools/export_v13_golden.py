@@ -14,12 +14,27 @@ ultralytics) + safetensors; see the repo path baked in below.
 """
 import json
 import sys
+
+
+def ref_repo(*suffixes):
+    """第三方参考仓库定位：环境变量 GOYOLO_REF_REPOS（冒号分隔的候选根目录），
+    默认 ~/go/src/github.com。机器相关路径不入库。"""
+    import os
+    roots = os.environ.get("GOYOLO_REF_REPOS", os.path.expanduser("~/go/src/github.com"))
+    for root in filter(None, (r.strip() for r in roots.split(":"))):
+        for suf in suffixes:
+            p = os.path.join(root, suf)
+            if os.path.isdir(p):
+                return p
+    raise FileNotFoundError(f"reference repo not found {suffixes}; set GOYOLO_REF_REPOS")
+
+
 from pathlib import Path
 
 import torch
 from safetensors.torch import save_file
 
-sys.path.insert(0, "/home/pana/go/src/github.com/iMoonLab/yolov13")
+sys.path.insert(0, ref_repo("iMoonLab/yolov13"))
 from ultralytics import YOLO  # noqa: E402
 
 pt = Path(sys.argv[1] if len(sys.argv) > 1 else "yolov13n.pt")

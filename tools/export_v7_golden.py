@@ -14,11 +14,26 @@ Requires the WongKinYiu/yolov7 checkout on sys.path for unpickling.
 import argparse
 import sys
 
+
+def ref_repo(*suffixes):
+    """第三方参考仓库定位：环境变量 GOYOLO_REF_REPOS（冒号分隔的候选根目录），
+    默认 ~/go/src/github.com。机器相关路径不入库。"""
+    import os
+    roots = os.environ.get("GOYOLO_REF_REPOS", os.path.expanduser("~/go/src/github.com"))
+    for root in filter(None, (r.strip() for r in roots.split(":"))):
+        for suf in suffixes:
+            p = os.path.join(root, suf)
+            if os.path.isdir(p):
+                return p
+    raise FileNotFoundError(f"reference repo not found {suffixes}; set GOYOLO_REF_REPOS")
+
+
+
 import torch
 import torch.nn.functional as F
 from safetensors.torch import save_file
 
-sys.path.insert(0, "/home/pana/go/src/github.com/WongKinYiu-yolov7")
+sys.path.insert(0, ref_repo("WongKinYiu-yolov7", "WongKinYiu/yolov7"))
 from models.common import RepConv  # noqa: E402
 
 

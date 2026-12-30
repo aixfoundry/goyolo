@@ -34,22 +34,30 @@ ULTRA_NAME = {  # 版本 -> testdata 发布权重（bench_torch 训练用，见 
     "v12n": "yolov12n", "v26n": "yolo26n",
 }
 PT = {"v6": "yolov6n.pt", "v7": "yolov7.pt"}
-REPO_CANDIDATES = {
-    "v6": ["/home/pana/go/src/github.com/meituan/YOLOv6",
-           "/media/pana/workspaces/github.com/meituan/YOLOv6"],
-    "v7": ["/home/pana/go/src/github.com/WongKinYiu/yolov7",
-           "/media/pana/workspaces/github.com/WongKinYiu/yolov7"],
-    "v13n": ["/home/pana/go/src/github.com/iMoonLab/yolov13",
-             "/media/pana/workspaces/github.com/iMoonLab/yolov13"],
+
+
+def ref_repo(*suffixes):
+    """第三方参考仓库定位：环境变量 GOYOLO_REF_REPOS（冒号分隔的候选根目录），
+    默认 ~/go/src/github.com。机器相关路径不入库。"""
+    import os
+    roots = os.environ.get("GOYOLO_REF_REPOS", os.path.expanduser("~/go/src/github.com"))
+    for root in filter(None, (r.strip() for r in roots.split(":"))):
+        for suf in suffixes:
+            p = os.path.join(root, suf)
+            if os.path.isdir(p):
+                return p
+    raise FileNotFoundError(f"reference repo not found {suffixes}; set GOYOLO_REF_REPOS")
+
+
+REPO_SUFFIXES = {
+    "v6": ["meituan/YOLOv6", "meituan-YOLOv6"],
+    "v7": ["WongKinYiu/yolov7", "WongKinYiu-yolov7"],
+    "v13n": ["iMoonLab/yolov13"],
 }
 
 
 def repo_path(model):
-    import os
-    for p in REPO_CANDIDATES[model]:
-        if os.path.isdir(p):
-            return p
-    raise SystemExit(f"{model}: repo checkout not found")
+    return ref_repo(*REPO_SUFFIXES[model])
 STRIDES = [8, 16, 32]
 LEGACY = {"v1", "v2", "v4"}
 
