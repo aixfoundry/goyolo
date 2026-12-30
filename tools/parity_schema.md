@@ -138,9 +138,22 @@ autograd 在此类归约上给 ~4e-4 噪声（2.11 实测，f64 复算=0），�
 的 case 不写 noise_band，runner 回退 class 容差。
 
 **runner 断言**：`|got - ref| <= max(atol + rtol*|ref|, noise_band[name])`；
-无 noise_band 的 case 与其余张量按 class 容差。noise_band 是 torch 侧跨内核
-序的实测偏差带（典型：conv/convT dW 2e-5~2e-3，GEMM dA/dB 4e-6~8e-6），
-非对 gotorch 额外宽容——超出该带即真差异。dX/dy 类无重排自由度，band≈0。
+无 noise_band 的 case 与其余张量按 class 容差。
+
+band 语义 = **跨实现 f32 累加噪声上界 = 工具链双序自差 ∨ 比例地板**：
+
+```
+band[input] = max(双序实测自差, 2e-5 × max|grad[input]|)
+```
+
+**比例地板的数学依据**：f32 尾数 24 bit，异族实现对大相关和的累加相对差在
+~1e-6..1e-5 量级（实测 4.5e-6~7.6e-6）；绝对差随 Σ|项| 缩放、与 max|grad| 强
+相关，2e-5 为保守地板。没有地板时，大和小幅值的梯度（如 conv bias、broadcast
+路径的 dA）携带未被记录的噪声，固定 rtol 会误报。地板按实际梯度幅值逐条目
+写入 golden，生成端落地，runner 断言逻辑不变。
+
+其余性质不变：noise_band 是 torch 侧跨内核序的实测偏差上界，超出即真差异；
+dX/dy 类无重排自由度处由双序自差给 ~0，由地板兜底。
 
 ## gotorch 侧 op 映射约定
 

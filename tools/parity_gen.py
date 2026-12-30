@@ -741,6 +741,13 @@ BAND_VARIANTS = {
     "bmm": (((("x", 2), ("y", 1)), ()),),
     "mm_bcast": (((("x", 2), ("y", 0)), ()),),
 }
+# Proportional floor for noise_band: f32 mantissa is 24 bits, and cross-
+# kernel-family accumulation of large correlated sums shows ~1e-6..1e-5
+# relative deviation (measured 4.5e-6..7.6e-6); 2e-5 is a conservative floor
+# tied to the actual grad magnitude.
+FLOOR_REL = 2e-5
+
+
 # The forward must be (near-)invariant under the perturbation; this threshold
 # gates whether the dual run is a valid re-evaluation of the same math.
 FORWARD_INVARIANCE_TOL = 1e-4
@@ -843,12 +850,19 @@ def noise_band(case, grads, out):
     finally:
         torch.set_num_threads(orig_threads)
         torch.backends.mkldnn.enabled = orig_mkldnn
+    # Proportional floor: cross-order f32 accumulation error scales with the
+    # sum of |terms|, which tracks max|grad| (measured relative diff 4.5e-6
+    # to 7.6e-6 across families); 2e-5 keeps a safety margin. Without the
+    # floor, small-magnitude grads of large sums carry unrecorded noise.
     band = {}
     for grads2 in bands:
         for n, g2 in grads2.items():
             if n in grads:
                 band[n] = max(band.get(n, 0.0),
                               float((g2 - grads[n]).abs().max()))
+    for n in band:
+        floor = FLOOR_REL * float(grads[n].detach().abs().max())
+        band[n] = max(band[n], floor)
     return band
 
 
