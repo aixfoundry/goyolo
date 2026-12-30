@@ -712,6 +712,11 @@ def run_case(case):
             base = base.requires_grad_(True)
             leaves[spec["name"]] = base
         tensors[spec["name"]] = apply_recipe(base, spec["recipe"])
+    # BN updates rm/rv in place; the blob must keep the pre-update buffers
+    # (inputs = forward inputs) while aux records the post-update values.
+    if case["op"] == "batch_norm":
+        for n in ("rm", "rv"):
+            bases[n] = bases[n].detach().clone()
     out, aux = OPS[case["op"]](tensors, case["scalars"], case["attrs"])
     seed = torch.ones_like(out)
     grads = torch.autograd.grad(out, [leaves[n] for n in leaves], grad_outputs=seed)

@@ -139,7 +139,9 @@ class（runner 可整体收紧，不得放宽）。
 
 `b`（bias）缺失时（attrs.bias=false）传 nil。梯度：runner 对每个 `leaf=true` 的输入
 建 requires-grad 叶子，backward 后与 `grads[name]` 对拍；非叶子（BN running stats）
-只作为 buffer 输入，`aux` 对比 forward 后的值。
+只作为 buffer 输入，`aux` 对比 forward 后的值。**注意 batch_norm 训练模式原地更新
+buffer：输入 blob 是 forward 前的 rm/rv，`aux` 是 forward 后（含 momentum=0.1 更新）
+的值——runner 不得把 aux 当作输入，否则会双重更新。**
 
 ## Runner 流程（建议）
 
