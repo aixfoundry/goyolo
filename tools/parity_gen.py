@@ -685,6 +685,84 @@ BUILDERS = {
 # ---------------------------------------------------------------------------
 # Execution
 # ---------------------------------------------------------------------------
+# Families whose grads are large correlated reductions: calibrated with a
+# dual-order torch rerun to measure kernel-reordering self-noise; runner
+# asserts with max(class_tol, noise_band). Variants flip only REDUCTION dims
+# (keeps each grad's term multiset identical) so the diff is pure reordering
+# noise, and un-flip grads before comparing. conv dX depends on dy (implicit
+# ones), which cannot be reordered by flipping inputs -> no x band for conv.
+# Families whose grads are large correlated reductions: calibrated with a
+# dual-order torch rerun to measure kernel-reordering self-noise; runner
+# asserts with max(class_tol, noise_band). Variants flip only REDUCTION dims
+# (keeps each grad's term multiset identical) so the diff is pure reordering
+# noise, and un-flip grads before comparing. conv dX depends on dy (implicit
+# ones), which cannot be reordered by flipping inputs -> no x band for conv.
+BAND_VARIANTS = {
+    # (flip views, out-flip dims). Flip only reduction (K) dims of the view —
+    # the term multiset of each grad reduction is preserved. A flip that
+    # permutes an M/N dim permutes the output too; those are applied to out2
+    # as well before the invariance gate (outflip). The flip is a view op in
+    # the autograd graph, so leaf grads come back already un-flipped. A flip
+    # that shifts a view window (e.g. narrow offsets) changes the forward and
+    # the case is gated out by forward invariance.
+    "conv2d": (((("x", 0),), (0,)),),
+    "conv_transpose2d": (((("x", 0),), (0,)),),
+    "mm": (((( "x", 0), ("y", 1)), (0, 1)),),
+    "bmm": (((("x", 2), ("y", 1)), ()),),
+    "mm_bcast": (((("x", 2), ("y", 0)), ()),),
+}
+# The forward must be (near-)invariant under the flip; this threshold gates
+# whether the dual-order run is a valid reorder of the same math.
+FORWARD_INVARIANCE_TOL = 1e-4
+
+
+def noise_band(case, grads, out):
+    """Dual-order rerun (reduction dims flipped, 1 thread) vs golden grads.
+
+    Measures the kernel-reordering noise of torch f32 itself; written to the
+    case metadata so the runner can use max(class_tol, noise_band). Gate: the
+    flipped run's forward must reproduce the golden forward (a pure reduction
+    reorder); a flip that shifts a view window changes the forward and no
+    band is recorded for that case."""
+    variants = BAND_VARIANTS.get(case["op"])
+    if not variants:
+        return {}
+    band = {}
+    orig_threads = torch.get_num_threads()
+    for flips, outflip in variants:
+        try:
+            torch.set_num_threads(1)
+            g = torch.Generator().manual_seed(seed_from_id(case["id"]))
+            leaves, tensors = {}, {}
+            for spec in case["inputs"]:
+                base = gen_base(spec, g)
+                if spec["leaf"]:
+                    base = base.requires_grad_(True)
+                    leaves[spec["name"]] = base
+                t = apply_recipe(base, spec["recipe"])
+                for nm, d in flips:
+                    if nm == spec["name"]:
+                        t = t.flip(d)
+                tensors[spec["name"]] = t
+            out2, _ = OPS[case["op"]](tensors, case["scalars"], case["attrs"])
+            if outflip:
+                out2 = out2.flip(outflip)
+            if float((out2 - out).abs().max()) > FORWARD_INVARIANCE_TOL * \
+                    (1.0 + float(out.detach().abs().max())):
+                continue
+            grads2 = dict(zip(leaves, torch.autograd.grad(
+                out2, [leaves[n] for n in leaves],
+                grad_outputs=torch.ones_like(out2))))
+        finally:
+            torch.set_num_threads(orig_threads)
+        for n, g2 in grads2.items():
+            if n not in grads:
+                continue
+            band[n] = max(band.get(n, 0.0),
+                          float((g2 - grads[n]).abs().max()))
+    return band
+
+
 def seed_from_id(cid):
     return zlib.crc32(cid.encode()) & 0x7FFFFFFF
 
@@ -699,6 +777,25 @@ def gen_base(spec, g):
     elif gen == "shift":
         x = x + 3.0
     return x
+
+
+def pin_bn_grads(case, grads):
+    """Replace torch f32 noise with analytic truths for BN gamma/beta.
+
+    gamma (w): per-channel sums of normalized input vanish -> exact 0
+    (torch f32 autograd yields ~4e-4 noise, f64 recheck <=3e-10).
+    beta (b): grad_out=ones => per-channel sum = N*H*W exactly
+    (f64 = f32 measured)."""
+    if not grads:
+        return
+    xs = case["inputs"][0]["shape"]
+    nhw = 1
+    for d in xs[:1] + xs[2:]:
+        nhw *= d
+    if "w" in grads:
+        grads["w"] = torch.zeros_like(grads["w"])
+    if "b" in grads:
+        grads["b"] = torch.full_like(grads["b"], float(nhw))
 
 
 def run_case(case):
@@ -719,8 +816,11 @@ def run_case(case):
             bases[n] = bases[n].detach().clone()
     out, aux = OPS[case["op"]](tensors, case["scalars"], case["attrs"])
     seed = torch.ones_like(out)
-    grads = torch.autograd.grad(out, [leaves[n] for n in leaves], grad_outputs=seed)
-    return out, aux, dict(zip(leaves, grads)), bases
+    grads = dict(zip(leaves, torch.autograd.grad(out, [leaves[n] for n in leaves],
+                                                 grad_outputs=seed)))
+    if case["op"] == "batch_norm":
+        pin_bn_grads(case, grads)
+    return out, aux, grads, bases
 
 
 # ---------------------------------------------------------------------------
@@ -763,6 +863,9 @@ def generate(families, tiers, outdir):
                 rec["output"] = put_tensor(bf, out)
                 rec["aux"] = {k: put_tensor(bf, v) for k, v in aux.items()}
                 rec["grads"] = {n: put_tensor(bf, t) for n, t in grads.items()}
+                nb = noise_band(c, grads, out)
+                if nb:
+                    rec["noise_band"] = nb
                 counts[c["tier"]] += 1
                 out_cases.append(rec)
         bytes_total = os.path.getsize(bin_path)
@@ -827,10 +930,38 @@ def selfcheck(n, outdir, sample_seed=42):
                 leaves[spec["name"]] = base
             tensors[spec["name"]] = apply_recipe(base, spec["recipe"])
         out, aux = OPS[c["op"]](tensors, c["scalars"], c["attrs"])
-        grads = torch.autograd.grad(out, [leaves[n] for n in leaves],
-                                    grad_outputs=torch.ones_like(out))
+        grads = dict(zip(leaves, torch.autograd.grad(
+            out, [leaves[n] for n in leaves], grad_outputs=torch.ones_like(out))))
         rtol, atol = SELFCHECK_TOL[c["tol"]["class"]]
         ok, msg = True, []
+        if c["op"] == "batch_norm":
+            # analytic-truth check: f64 recomputation of gamma/beta grads must
+            # be ~0; golden pins exact zeros, the torch f32 grads are noise.
+            t64 = {s["name"]: apply_recipe(
+                read_tensor(outdir, blob, s["blob"]).double(), s["recipe"])
+                for s in c["inputs"]}
+            names64 = [n for n in ("w", "b") if n in t64]
+            if names64:
+                for n in names64:
+                    t64[n] = t64[n].requires_grad_(True)
+                o64, _ = OPS["batch_norm"](t64, c["scalars"], c["attrs"])
+                xs = c["inputs"][0]["blob"]["shape"]
+                nhw = 1
+                for d in xs[:1] + xs[2:]:
+                    nhw *= d
+                for n, gv in zip(names64, torch.autograd.grad(
+                        o64, [t64[n] for n in names64],
+                        grad_outputs=torch.ones_like(o64))):
+                    ref = (0.0 if n == "w" else float(nhw))
+                    m = (gv - ref).abs().max().item()
+                    if m > 1e-6 * max(1.0, ref):
+                        ok = False
+                        msg.append("analytic truth violated: |grad.%s-ref|=%g"
+                                   % (n, m))
+            for n in ("w", "b"):
+                if n in grads:
+                    grads[n] = torch.zeros_like(grads["w"]) if n == "w" else \
+                        torch.full_like(grads["b"], float(nhw))
 
         def cmp(name, got, rec):
             nonlocal ok
@@ -851,7 +982,7 @@ def selfcheck(n, outdir, sample_seed=42):
         cmp("out", out, c["output"])
         for k, rec in c.get("aux", {}).items():
             cmp("aux." + k, aux[k], rec)
-        for name, t in zip(leaves, grads):
+        for name, t in grads.items():
             cmp("grad." + name, t, c["grads"][name])
         print("selfcheck %-46s %s" % (c["id"], "ok" if ok else "FAIL: " + "; ".join(msg)),
               flush=True)

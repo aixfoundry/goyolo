@@ -53,7 +53,8 @@ pool, upsample, matmul, embedding, shape}`（生成器 `--families` 同名）。
       ],
       "output": {"shape":[...], "dtype":"f32", "off":..., "nbytes":...},
       "aux":   {"running_mean": {...}, "running_var": {...}},  // 仅 batch_norm
-      "grads": {"x": {...}, "w": {...}, "b": {...}}            // 逐叶子梯度，键=输入 name
+      "grads": {"x": {...}, "w": {...}, "b": {...}},           // 逐叶子梯度，键=输入 name
+      "noise_band": {"x": 1.9e-05, "y": 7.6e-06}               // 仅 conv2d/conv_transpose/matmul，可缺省
     }
   ]
 }
@@ -113,6 +114,29 @@ probe 档全视图，mid 档 {contig, narrow_w, transpose}，real 档仅 contig�
 判定：`|got - ref| <= atol + rtol*|ref|`，对 output、aux、每个 grad 逐张量套同一
 class（runner 可整体收紧，不得放宽）。
 
+**解析真值原则**：数学上可解析确定为零的梯度（如 BN γ/β——标准化输入的逐通道
+求和恒为零），golden 直接写解析值（f32 零），不用 torch f32 生成值：torch f32
+autograd 在此类归约上给 ~4e-4 噪声（2.11 实测，f64 复算=0），存噪声等于把参考
+实现自身的舍入缺陷钉进合同。生成器对这类值在 selfcheck 里以 f64 重算验证真值
+确实为零。**BN 补充**：β (b) 梯度并非零——grad_out=ones 时逐通道和=N·H·W
+（f64=f32 实测精确），golden 钉该解析值；γ (w) 钉 0。
+
+### noise_band（实测校准噪声带，仅 conv2d/conv_transpose/matmul 族）
+
+大归约和梯度（dW/dA/dB）的 f32 噪声不随 |参考值| 缩放（相关和中噪声随 Σ|项|
+长大），固定 rtol 会误报。生成器对这些族做**双序实测**：把输入的归约维 flip
+（项集合不变的纯重排），单线程重跑前向+backward，与 golden 梯度取逐 case
+最大差 → `noise_band[input_name]`。门禁：flip 后 forward（必要时连同 output
+flip）必须与 golden forward 一致（纯重排检验），不一致的 case 不写 noise_band
+字段，runner 回退用 class 容差。
+
+**runner 断言**：`|got - ref| <= max(atol + rtol*|ref|, noise_band[name])`；
+无 noise_band 的 case 与其余张量按 class 容差。noise_band 是 torch 参考自身
+内核重排噪声的实测上界（典型：conv/convT dW 5e-5~2e-4，GEMM dA/dB
+4e-6~8e-6，broadcast-exposed 路径可到 ~7e-4），非对 gotorch 额外宽容——
+gotorch 噪声若超出该带即真差异。dX/dy 类（conv dx、dy=ones）无重排自由度，
+band=0 属正常。
+
 ## gotorch 侧 op 映射约定
 
 `case.op` → gotorch 调用（`Tensor[T]` 方法 / 包级函数，张量+包级双形态取其一即可）：
@@ -125,7 +149,7 @@ class（runner 可整体收紧，不得放宽）。
 | add_s/sub_s/mul_s/div_s/fmod_s/pow_s | 标量形 | `t.AddS(s)` `SubS` `MulS` `DivS` `FmodS` `PowS(e)`（scalars.c） |
 | sum/mean/amax/amin | `x.sum(dim,keepdim)` | `t.Sum(dim,keepdim)` `Mean` `Amax` `Amin`（attrs.dim=null → 全局） |
 | softmax / log_softmax | `F.softmax(x,dim)` | `t.Softmax(dim)` `t.LogSoftmax(dim)` |
-| batch_norm | `F.batch_norm(...)` | `nn.NewBatchNorm2d[T](C, 0.1, 1e-5)` 或 `NativeBatchNormOut`；`aux.running_mean/var` 对比更新后 buffer（momentum=0.1, eps=1e-5） |
+| batch_norm | `F.batch_norm(...)` | `nn.NewBatchNorm2d[T](C, 0.1, 1e-5)` 或 `NativeBatchNormOut`；`aux.running_mean/var` 对比更新后 buffer（momentum=0.1, eps=1e-5）。**γ/β 梯度 golden 为解析零（见容差节的解析真值原则）** |
 | conv2d | `F.conv2d(x,w,b,s,p,d,g)` | `Conv2d(x,w,b, stride,pad,dilation, groups)` / `nn.NewConv2d[T](in,out,[2]int{k},[2]int{s},[2]int{p},[2]int{d},bias,g)` |
 | conv_transpose2d | `F.conv_transpose2d(...)` | `ConvTranspose2d(...)`（attrs.op=output_padding；weight 布局 `(in, out/g, k, k)`，与 conv2d 相反） |
 | maxpool2d | `F.max_pool2d` | `MaxPool2d` / `nn.NewMaxPool2d[T](k,s,p)`（dilation 走 `MaxPool2d` 函数变体） |
