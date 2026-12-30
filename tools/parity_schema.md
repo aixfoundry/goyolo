@@ -125,9 +125,10 @@ autograd 在此类归约上给 ~4e-4 噪声（2.11 实测，f64 复算=0），�
 计算钉入 golden（torch f32 autograd 同样有噪声，不用；selfcheck 以 f64
 autograd 交叉验证闭式值）。
 
-### noise_band（跨实现序校准噪声带，仅 conv2d/conv_transpose/matmul 族）
+### noise_band（跨实现序校准噪声带：conv2d/conv_transpose/matmul 全档；
+### binary/reduce 仅 real 档）
 
-大归约和梯度（dW/dA/dB）的 f32 噪声不随 |参考值| 缩放（相关和中噪声随 Σ|项|
+大归约和梯度（dW/dA/dB/dy）的 f32 噪声不随 |参考值| 缩放（相关和中噪声随 Σ|项|
 长大），固定 rtol 会误报。band 语义 = **golden 工具链可达的重排噪声上界**，
 按算子族用不同第二序实测：
 
@@ -137,6 +138,10 @@ autograd 交叉验证闭式值）。
   （`convT(x,w,s,p,d,g,op) = conv2d(zero-grid(x), rot180(w)ᵀ, 1×1)`，纯
   im2col+GEMM；本 build 的 oneDNN deconv 原语损坏，恒等式是同等的跨形态序）。
 - **matmul**：归约维 flip 双序（纯重排）。
+- **binary（real 档 bcast）**：flip 全尺寸操作数 x 的存储序——bcast 反向把 x 项
+  归约到 size-1 维，flip 即重排归约项序；forward 输出仅置换（outflip=-1，flip 后
+  位级一致），autograd 自动还原 x 叶子梯度。
+- **reduce（real 档）**：flip 元素序重排全量/分维归约。
 
 门禁：第二序 forward 必须与 golden forward 位级一致（纯重排/恒等检验），不一致
 的 case 不写 noise_band，runner 回退 class 容差。

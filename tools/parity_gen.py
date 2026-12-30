@@ -755,6 +755,22 @@ BAND_VARIANTS = {
     "mm": (((( "x", 0), ("y", 1)), (0, 1)),),
     "bmm": (((("x", 2), ("y", 1)), ()),),
     "mm_bcast": (((("x", 2), ("y", 0)), ()),),
+    # binary (real-tier): the broadcast backward reduces the broadcast dim
+    # (sums of 512k+ terms). Flipping the full-size operand x reorders the
+    # backward reduction's term order; the forward output just permutes
+    # (outflip=-1, bit-identical after flip) because the broadcast operand
+    # y has size-1 dims. Autograd un-permutes the x leaf grad automatically.
+    "add": (((("x", -1),), (-1,)),),
+    "sub": (((("x", -1),), (-1,)),),
+    "mul": (((("x", -1),), (-1,)),),
+    "div": (((("x", -1),), (-1,)),),
+    # reduce: flipping elements reorders the global/partial reduction;
+    # forward values are permutation-invariant up to f32 noise, and the
+    # backward scatters grad_out back elementwise (flip cancels in autograd).
+    "sum": (((("x", -1),), ()),),
+    "mean": (((("x", -1),), ()),),
+    "amax": (((("x", -1),), ()),),
+    "amin": (((("x", -1),), ()),),
 }
 # Proportional floor for noise_band: f32 mantissa is 24 bits, and cross-
 # kernel-family accumulation of large correlated sums shows ~1e-6..1e-5
@@ -849,8 +865,8 @@ def noise_band(case, grads, out):
             fwd = float((out2 - out).abs().max())
             if fwd <= FORWARD_INVARIANCE_TOL * (1.0 + float(out.detach().abs().max())):
                 bands.append(grads2)
-        else:
-            for flips, outflip in BAND_VARIANTS.get(case["op"], ()):
+        elif case["op"] in BAND_VARIANTS and case["tier"] == "real":
+            for flips, outflip in BAND_VARIANTS[case["op"]]:
                 def perturb(tensors, attrs, _f=flips):
                     for nm, d in _f:
                         if nm in tensors:
