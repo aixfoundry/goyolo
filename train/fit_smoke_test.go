@@ -98,6 +98,9 @@ func TestFitSmoke(t *testing.T) {
 		Model: m, Data: ds, Step: step,
 		Cfg: Config{Epochs: 10, BatchSize: 6, NC: 80, Lr0: 1e-4, Lrf: 1,
 			Momentum: 0.937, WeightDecay: 0.0005, WarmupEpochs: 0,
+			ClipNorm: -1, // torch 默认 clip(10) 会压制本 smoke 的收敛速度
+			// （v8n 初始梯度范数持续 >10）；管道/恢复语义另证，clip
+			// 行为由 optim.ClipGradNorm 的单元测试钉住
 			FlipP: 0, Seed: 3, OutDir: filepath.Join(dir, "runs")},
 		Log: testWriter{t},
 	}

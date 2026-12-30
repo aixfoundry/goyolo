@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/gpu"
 	"github.com/aixfoundry/gotorch/nn"
 	"github.com/aixfoundry/gotorch/optim"
 
@@ -33,7 +35,9 @@ type Config struct {
 	WarmupMomentum float64 // warmup-start momentum, interp up to Momentum (torch warmup_momentum; 0 → 0.8)
 	WarmupBiasLr   float64 // warmup-start lr for the bias group, interp down to Lr0 (torch warmup_bias_lr; 0 → 0.1)
 	WeightDecay    float64
-	WarmupEpochs   float64 // linear lr warmup over this many epochs
+	WarmupEpochs   float64 // linear lr warmup over this many epochs (torch floor: 100 iterations when > 0)
+	NominalBatch   float64 // torch nbs: gradient accumulation target (0 → 64)
+	ClipNorm       float64 // global grad-norm clip per optimizer step, torch clip_grad_norm_ (0 → 10; negative disables)
 	FlipP          float64 // horizontal flip probability
 	EMADecay       float64 // parameter EMA decay (0 disables; ultralytics uses 0.9999)
 	FreezeBN       bool    // keep BatchNorms in eval mode (v1: its "BNs" hold darknet conv biases, batch stats would corrupt them)
@@ -41,6 +45,7 @@ type Config struct {
 	OutDir         string // checkpoint directory (empty → no saving)
 	Log            io.Writer
 	Gain           *E2EGain // dual-head versions: per-epoch o2m→o2o decay, advanced at each epoch end (nil elsewhere)
+	GPU            bool     // device-resident chain: batch input H2D per step, grads/SGD/BN on gotorch/gpu (EMA shadow stays host, fetched per step)
 }
 
 // Trainer trains a GateModel over a Dataset.
@@ -76,6 +81,12 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	if cfg.WarmupEpochs == 0 {
 		cfg.WarmupEpochs = 3
 	}
+	if cfg.NominalBatch == 0 {
+		cfg.NominalBatch = 64 // torch default.yaml nbs
+	}
+	if cfg.ClipNorm == 0 {
+		cfg.ClipNorm = 10 // torch optimizer_step clip_grad_norm_ max_norm
+	}
 	if cfg.WarmupMomentum == 0 {
 		cfg.WarmupMomentum = 0.8
 	}
@@ -102,48 +113,72 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 
 	n := len(t.Data.Samples)
 	stepsPerEpoch := (n + cfg.BatchSize - 1) / cfg.BatchSize
-	// torch _get_warmup_iterations: min(warmup_epochs, epochs-1), rounded
-	warmupSteps := int(math.Round(math.Min(cfg.WarmupEpochs, math.Max(float64(cfg.Epochs-1), 0)) * float64(stepsPerEpoch)))
-	totalSteps := cfg.Epochs * stepsPerEpoch
+	// torch _get_warmup_iterations: round(warmup_epochs·nb)，且下限 100
+	// 个迭代（COCO128 nb=8 → warmup 横跨 12.5 个 epoch）；warmup_epochs
+	// 0 → -1（无 warmup）
+	warmupSteps := -1
+	if cfg.WarmupEpochs > 0 {
+		warmupSteps = max(int(math.Round(cfg.WarmupEpochs*float64(stepsPerEpoch))), 100)
+	}
+	// torch build_optimizer：accumulate = round(nbs/batch)（默认 nbs 64，
+	// batch<nbs 或 epochs>100 时 capped 到 ceil(dataset/max(batch,nbs))）
+	acc0 := max(int(math.Round(cfg.NominalBatch/float64(cfg.BatchSize))), 1)
+	if float64(cfg.BatchSize) < cfg.NominalBatch || cfg.Epochs > 100 {
+		acc0 = min(acc0, (n+max(cfg.BatchSize, int(cfg.NominalBatch))-1)/max(cfg.BatchSize, int(cfg.NominalBatch)))
+	}
+	acc0 = max(acc0, 1)
 	rng := rand.New(rand.NewSource(cfg.Seed))
 	step := 0
+	lastOptStep := -1
 	lr := cfg.Lr0
 	var ema *EMA
 	if cfg.EMADecay > 0 {
 		ema = NewEMA(t.Model, cfg.EMADecay)
 	}
 	history := make([][3]float64, 0, cfg.Epochs)
+	var epochStart time.Time
+	totalStart := time.Now()
 	for epoch := range cfg.Epochs {
+		epochStart = time.Now()
+		// LambdaLR 每 epoch 一次 step：epoch 内 lr 恒定（lf =
+		// max(1−e/epochs,0)·(1−lrf)+lrf，lr = lr0·lf）
+		epochLr := cfg.Lr0 * (math.Max(1-float64(epoch)/float64(cfg.Epochs), 0)*(1-cfg.Lrf) + cfg.Lrf)
 		idx := shuffled(n, rng)
 		var sums [3]float64
 		var count int
 		for start := 0; start < n; start += cfg.BatchSize {
 			end := min(start+cfg.BatchSize, n)
-			// warmup: lr ramp, momentum ramp and the bias group's own lr
-			// interp (torch _do_train warmup段: bias 0.1→lr0 向下插值, 其余
-			// lr 0→lr0, momentum 0.8→momentum); then linear decay to Lr0·Lrf
-			lr, mom := cfg.Lr0, cfg.Momentum
+			// warmup（ni 为全局 batch 序号，含 ni==nw）：lr 从 0 线性爬到
+			// 当轮 epochLr，bias 组从 warmup_bias_lr 降到 epochLr，momentum
+			// 0.8→0.937，accumulate 1→acc0；此后 lr 恒定为 epochLr
+			ni := step
+			lr, mom := epochLr, cfg.Momentum
 			biasLr := -1.0
-			if step < warmupSteps {
-				f := float64(step) / math.Max(float64(warmupSteps), 1)
-				lr = cfg.Lr0 * (0.01 + 0.99*f)
+			acc := acc0
+			if ni <= warmupSteps {
+				f := float64(ni) / math.Max(float64(warmupSteps), 1)
+				lr = epochLr * f
 				mom = cfg.WarmupMomentum + (cfg.Momentum-cfg.WarmupMomentum)*f
-				biasLr = cfg.WarmupBiasLr + (cfg.Lr0-cfg.WarmupBiasLr)*f
-			} else {
-				frac := float64(step-warmupSteps) / math.Max(float64(totalSteps-warmupSteps), 1)
-				lr = cfg.Lr0 * (1 + (cfg.Lrf-1)*frac)
+				biasLr = cfg.WarmupBiasLr + (epochLr-cfg.WarmupBiasLr)*f
+				acc = max(int(math.Round(1+(float64(acc0)-1)*f)), 1)
 			}
 			groups := opt.Groups()
 			for i := range groups {
 				groups[i].LR = lr
 				groups[i].Momentum = mom
 			}
-			if biasLr >= 0 && len(groups) > 1 { // group 0 = bias (NewSGD layout)
+			if biasLr >= 0 && len(groups) > 0 { // group 0 = bias (NewSGD layout)
 				groups[0].LR = biasLr
 			}
 			x, batches, err := t.Data.Batch(idx[start:end], BatchOptions{FlipP: cfg.FlipP, Seed: cfg.Seed + int64(step)})
 			if err != nil {
 				return nil, err
+			}
+			if cfg.GPU { // H2D：驻留 forward/loss/backward 链的输入入口
+				x, err = gpu.Resident(x)
+				if err != nil {
+					return nil, err
+				}
 			}
 			items, total, err := t.Step(x, batches)
 			if err != nil {
@@ -152,10 +187,20 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			if err := total.Backward(nil); err != nil {
 				return nil, err
 			}
-			opt.Step(nil)
-			opt.ZeroGrad()
-			if ema != nil {
-				ema.Update()
+			// 梯度累积（torch nbs 语义）：每 acc 个 batch 一次 optimizer
+			// step（loss 不除 acc，梯度求和）；clip + EMA 都挂在 step 上
+			//（torch optimizer_step: clip_grad_norm_ → step → zero_grad →
+			// ema.update）
+			if cfg.ClipNorm >= 0 {
+				opt.ClipGradNorm(cfg.ClipNorm)
+			}
+			if ni-lastOptStep >= acc {
+				opt.Step(nil)
+				opt.ZeroGrad()
+				if ema != nil {
+					ema.Update()
+				}
+				lastOptStep = ni
 			}
 			for i := range sums {
 				sums[i] += items[i]
@@ -169,8 +214,9 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			cfg.Gain.Update()
 		}
 		if cfg.Log != nil {
-			fmt.Fprintf(cfg.Log, "epoch %d/%d lr %.4g loss %.4f (box %.4f cls %.4f aux %.4f)\n",
-				epoch+1, cfg.Epochs, lr, mean[0]+mean[1]+mean[2], mean[0], mean[1], mean[2])
+			fmt.Fprintf(cfg.Log, "epoch %d/%d lr %.4g loss %.4f (box %.4f cls %.4f aux %.4f) %.1fs\n",
+				epoch+1, cfg.Epochs, lr, mean[0]+mean[1]+mean[2], mean[0], mean[1], mean[2],
+				time.Since(epochStart).Seconds())
 		}
 		if cfg.OutDir != "" && (epoch == cfg.Epochs-1 || (epoch+1)%10 == 0) {
 			if err := t.saveCheckpoint(opt, filepath.Join(cfg.OutDir, fmt.Sprintf("ckpt_e%d.safetensors", epoch+1))); err != nil {
@@ -182,15 +228,26 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		if err := t.saveCheckpoint(opt, filepath.Join(cfg.OutDir, "last.safetensors")); err != nil {
 			return nil, err
 		}
+		if cfg.Log != nil {
+			fmt.Fprintf(cfg.Log, "fit total %.1fs\n", time.Since(totalStart).Seconds())
+		}
 		if ema != nil { // evaluation/export weights: the EMA averages
-			if err := ema.CopyTo(t.Model); err != nil {
-				return nil, err
-			}
-			if err := t.saveCheckpoint(opt, filepath.Join(cfg.OutDir, "last_ema.safetensors")); err != nil {
-				return nil, err
-			}
-			if err := ema.Restore(t.Model); err != nil {
-				return nil, err
+			if cfg.GPU {
+				// GPU 链：EMA 影子直接落盘（影子本就留宿主，驻留参数
+				// 无跨设备原地拷贝；BN 统计未 EMA，随模型 buffers 落盘）
+				if err := t.saveEMA(ema, filepath.Join(cfg.OutDir, "last_ema.safetensors")); err != nil {
+					return nil, err
+				}
+			} else {
+				if err := ema.CopyTo(t.Model); err != nil {
+					return nil, err
+				}
+				if err := t.saveCheckpoint(opt, filepath.Join(cfg.OutDir, "last_ema.safetensors")); err != nil {
+					return nil, err
+				}
+				if err := ema.Restore(t.Model); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -205,18 +262,23 @@ const optLayoutKey = "opt.layout"
 
 // saveCheckpoint writes the model state plus the SGD momentum buffers so
 // training resumes exactly (the momentum buffer is the only SGD state).
+// Device-resident tensors (GPU chain) are fetched to host first.
 func (t *Trainer) saveCheckpoint(opt *optim.SGD[float32], path string) error {
 	entries := map[string]any{}
 	for name, p := range t.Model.Parameters() {
-		entries[name] = p
+		entries[name] = hostTensor(p)
 	}
 	for name, b := range t.Model.Buffers() {
-		entries[name] = b
+		entries[name] = hostTensor(b)
 	}
 	for name, buf := range opt.StateDict() {
-		entries["opt."+name] = buf
+		pt, ok := buf.(*gotorch.Tensor[float32])
+		if !ok {
+			return fmt.Errorf("saveCheckpoint: opt state %s: %T", name, buf)
+		}
+		entries["opt."+name] = hostTensor(pt)
 	}
-	marker, err := gotorch.New([]float32{1}, 1) // 1 = bias-first dual-group layout
+	marker, err := gotorch.New([]float32{2}, 1) // 2 = bias/bn/weight triple-group layout
 	if err != nil {
 		return err
 	}
@@ -230,6 +292,43 @@ func (t *Trainer) saveCheckpoint(opt *optim.SGD[float32], path string) error {
 		return err
 	}
 	return nil
+}
+
+// saveEMA writes the EMA shadow (host fp32 averages) plus the model buffers
+// as an evaluable checkpoint — the GPU-chain counterpart of CopyTo +
+// saveCheckpoint (the raw-weights last.safetensors pairs with it).
+func (t *Trainer) saveEMA(ema *EMA, path string) error {
+	entries := map[string]any{}
+	for name, p := range t.Model.Parameters() {
+		shadow, ok := ema.shadow[name]
+		if !ok {
+			shadow = hostTensor(p)
+		}
+		entries[name] = shadow
+	}
+	for name, b := range t.Model.Buffers() {
+		entries[name] = hostTensor(b)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return gotorch.SaveST(f, entries)
+}
+
+// hostTensor returns t's host copy, fetching device-resident tensors (the
+// GPU training chain keeps params/grads/BN on the device; Data panics on
+// those). Host tensors pass through unchanged.
+func hostTensor(t *gotorch.Tensor[float32]) *gotorch.Tensor[float32] {
+	if t.Impl.Dev == nil {
+		return t
+	}
+	h, err := gpu.Fetch(t)
+	if err != nil {
+		panic("train: fetch resident tensor: " + err.Error()) // D2H failure is unrecoverable mid-save
+	}
+	return h
 }
 
 // Resume loads a checkpoint written by saveCheckpoint into the model root
@@ -345,38 +444,44 @@ func shuffled(n int, rng *rand.Rand) []int {
 }
 
 // NewSGD builds the trainer's SGD over the model parameters in the official
-// two-group split — group 0 bias (any param named "*bias*"), group 1 the
-// rest — so the warmup can ramp the bias lr separately (torch
-// build_optimizer g[2]; weight decay stays on both groups as before).
-//
-// Official semantics (ultralytics engine/trainer.py build_optimizer, SGD
-// branch): optim_args = {lr, momentum, nesterov: True}; the bias group
-// carries no weight_decay key → torch default 0; the weight group carries
-// decay=hyp.weight_decay. Momentum defaults to 0.937 (default.yaml).
-// Defaults are built with optim.Defaults so the set-mask carries them —
-// struct-literal Hyper fields are treated as inherited and would be dropped.
+// three-group split — group 0 bias (any param named "*bias*"), group 1 the
+// norm-layer weights (ultralytics Conv blocks register BN under ".bn."),
+// group 2 the rest — mirroring torch build_optimizer g[2]/g[1]/g[0] (SGD
+// branch): bias no decay, BN no decay, weight decay=hyp.weight_decay. Group
+// 0 stays the bias group so the warmup can ramp its lr separately (torch
+// _do_train). Official semantics: optim_args = {lr, momentum, nesterov:
+// True} (ultralytics engine/trainer.py build_optimizer). Defaults are built
+// with optim.Defaults so the set-mask carries them — struct-literal Hyper
+// fields are treated as inherited and would be dropped.
 func NewSGD(m Trainable, cfg Config) *optim.SGD[float32] {
-	bias, rest := splitParams(m)
+	bias, bn, rest := splitParams(m)
 	return optim.NewSGDGroups(
 		optim.Defaults(optim.WithLR(cfg.Lr0), optim.WithMomentum(cfg.Momentum),
 			optim.WithWeightDecay(cfg.WeightDecay), optim.WithNesterov(true)),
 		[]optim.ParamGroup[float32]{
 			optim.Group(bias, optim.WithWeightDecay(0)), // build_optimizer g[2]: bias (no decay)
+			optim.Group(bn, optim.WithWeightDecay(0)),   // g[1]: norm-layer weights (no decay)
 			{Params: rest}, // g[0]: weight (decay)
 		})
 }
 
-// splitParams partitions the named parameters into the bias group and the
-// rest (torch: `elif "bias" in fullname`).
-func splitParams(m Trainable) (bias, rest []*gotorch.Tensor[float32]) {
+// splitParams partitions the named parameters into the torch build_optimizer
+// three-way split: bias (`elif "bias" in fullname`, checked first so a BN's
+// own bias lands in the bias group), norm weights (ultralytics Conv blocks
+// register their BatchNorm2d under the child name "bn" — name rule ".bn.";
+// torch keys off isinstance(module, nn.BatchNorm2d)), and the decayed rest.
+func splitParams(m Trainable) (bias, bn, rest []*gotorch.Tensor[float32]) {
 	for name, p := range m.Parameters() {
-		if strings.Contains(name, "bias") {
+		switch {
+		case strings.Contains(name, "bias"):
 			bias = append(bias, p)
-		} else {
+		case strings.Contains(name, ".bn."):
+			bn = append(bn, p)
+		default:
 			rest = append(rest, p)
 		}
 	}
-	return bias, rest
+	return bias, bn, rest
 }
 
 // E2EGain carries the official E2ELoss gain schedule for dual-head versions:

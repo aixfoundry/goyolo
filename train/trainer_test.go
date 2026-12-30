@@ -68,19 +68,20 @@ func newTinyModel(t *testing.T) *tinyModel {
 }
 
 // TestNewSGDGroups pins the official build_optimizer split: bias group (any
-// param named "*bias*") at weight decay 0 with nesterov on, the rest at
+// param named "*bias*") at weight decay 0 with nesterov on, the norm-weight
+// group (names containing ".bn.") also at decay 0, the rest at
 // decay=hyp.weight_decay, momentum 0.937 (torch engine/trainer.py
-// build_optimizer SGD branch: optim_args nesterov=True, bias no
+// build_optimizer SGD branch: optim_args nesterov=True, bias/bn no
 // weight_decay key → torch default 0).
 func TestNewSGDGroups(t *testing.T) {
 	m := newTinyModel(t)
 	opt := NewSGD(m, Config{Lr0: 0.01, Momentum: 0.937, WeightDecay: 0.0005})
 	groups := opt.Groups()
-	if len(groups) != 2 {
-		t.Fatalf("%d groups, want 2", len(groups))
+	if len(groups) != 3 {
+		t.Fatalf("%d groups, want 3", len(groups))
 	}
-	if len(groups[0].Params) != 2 || len(groups[1].Params) != 2 {
-		t.Fatalf("group sizes %d/%d, want 2/2 (bias first)", len(groups[0].Params), len(groups[1].Params))
+	if len(groups[0].Params) != 2 || len(groups[1].Params) != 0 || len(groups[2].Params) != 2 {
+		t.Fatalf("group sizes %d/%d/%d, want 2/0/2 (tinyModel has no .bn.)", len(groups[0].Params), len(groups[1].Params), len(groups[2].Params))
 	}
 	for i, g := range groups {
 		if g.LR != 0.01 || g.Momentum != 0.937 || !g.Nesterov {
@@ -90,8 +91,36 @@ func TestNewSGDGroups(t *testing.T) {
 	if groups[0].WeightDecay != 0 {
 		t.Errorf("bias group weight_decay %v, want 0", groups[0].WeightDecay)
 	}
-	if groups[1].WeightDecay != 0.0005 {
-		t.Errorf("weight group weight_decay %v, want 0.0005", groups[1].WeightDecay)
+	if groups[2].WeightDecay != 0.0005 {
+		t.Errorf("weight group weight_decay %v, want 0.0005", groups[2].WeightDecay)
+	}
+}
+
+// TestNewSGDBNSplit pins the norm-layer name rule: a Conv block's BN weights
+// (".bn." in the registered name) join the no-decay group 1, while the BN's
+// own bias lands in the bias group (torch checks `hasattr(v, "bias")`
+// before the BN branch — same precedence).
+func TestNewSGDBNSplit(t *testing.T) {
+	m := &tinyModel{}
+	bw, _ := gotorch.New([]float32{0.3, 0.4}, 2)
+	bb, _ := gotorch.New([]float32{0.5}, 1)
+	cw, _ := gotorch.New([]float32{0.1, 0.2}, 2)
+	for _, e := range []struct {
+		name string
+		p    *gotorch.Tensor[float32]
+	}{
+		{"0.bn.weight", bw}, {"0.bn.bias", bb}, {"0.conv.weight", cw},
+	} {
+		if err := m.RegisterParameter(e.name, e.p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	groups := NewSGD(m, Config{Lr0: 0.01, Momentum: 0.937, WeightDecay: 0.0005}).Groups()
+	if len(groups[0].Params) != 1 || len(groups[1].Params) != 1 || len(groups[2].Params) != 1 {
+		t.Fatalf("group sizes %d/%d/%d, want 1/1/1 (bias/BN/weight)", len(groups[0].Params), len(groups[1].Params), len(groups[2].Params))
+	}
+	if groups[1].WeightDecay != 0 {
+		t.Errorf("BN group weight_decay %v, want 0", groups[1].WeightDecay)
 	}
 }
 

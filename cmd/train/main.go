@@ -4,14 +4,19 @@
 //	goyolo-train -model v8n -data ~/datasets/coco128 -epochs 50 -batch 16
 //
 // Checkpoints land in -out (params + SGD momentum buffers, resumable via
-// -resume). Augmentation: horizontal flip only; mosaic/mixup off. The lr
-// schedule is linear warmup then linear decay to -lrf × lr0.
+// -resume). Augmentation: horizontal flip only; mosaic/mixup off. The
+// optimizer loop mirrors ultralytics engine/trainer.py: SGD(nesterov) over
+// bias/bn/weight groups, grad accumulation nbs/batch (default 64), warmup
+// with the 100-iteration floor, per-epoch linear decay to -lrf, gradient
+// clip norm 10 and per-step EMA.
 package main
 
 import (
 	"flag"
 	"fmt"
 	"os"
+
+	"github.com/aixfoundry/gotorch/gpu"
 
 	"github.com/aixfoundry/goyolo/cmd/internal/reg"
 	"github.com/aixfoundry/goyolo/train"
@@ -32,6 +37,7 @@ func main() {
 	warmup := flag.Float64("warmup-epochs", 3, "linear warmup epochs")
 	flip := flag.Float64("flip", 0.5, "horizontal flip probability")
 	ema := flag.Float64("ema", 0.9999, "parameter EMA decay (0 disables)")
+	device := flag.String("device", "cpu", "cpu | gpu (resident params/grads/SGD via gotorch/gpu)")
 	out := flag.String("out", "", "checkpoint dir (default runs/<model>)")
 	flag.Parse()
 
@@ -56,6 +62,13 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	gpuDev := *device == "gpu"
+	if gpuDev { // 参数/缓冲全部驻留（含 requires_grad 重挂）——先于 resume
+		// 的 optimizer 装配，动量 buffer 随驻留参数走设备路径
+		if err := gpu.SwapParamsResident(b.Root); err != nil {
+			fail(err)
+		}
+	}
 	if *imgsz == 0 {
 		*imgsz = b.Imgsz
 		if *imgsz == 0 {
@@ -66,8 +79,8 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	fmt.Printf("%s: %d images, imgsz %d, epochs %d, batch %d, weights %s\n",
-		*model, len(ds.Samples), *imgsz, *epochs, *batch, weightsPath)
+	fmt.Printf("%s: %d images, imgsz %d, epochs %d, batch %d, device %s, weights %s\n",
+		*model, len(ds.Samples), *imgsz, *epochs, *batch, *device, weightsPath)
 
 	t := &train.Trainer{
 		Model: b.M,
@@ -80,6 +93,7 @@ func main() {
 			FreezeBN: b.FreezeBN,
 			Seed:     1, OutDir: *out, Log: os.Stdout,
 			Gain: b.Gain,
+			GPU:  gpuDev,
 		},
 	}
 	if b.Gain != nil {

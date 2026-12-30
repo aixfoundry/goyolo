@@ -7,12 +7,17 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aixfoundry/gotorch"
@@ -47,6 +52,7 @@ func main() {
 	imgSize := flag.Int("imgsz", 640, "input size")
 	conf := flag.Float64("conf", 0.001, "confidence threshold")
 	iou := flag.Float64("iou", 0.7, "NMS IoU threshold")
+	labels := flag.String("labels", "", "YOLO labels dir (images' stems + .txt): with it, ultralytics-style mAP50/mAP50-95 is computed directly")
 	flag.Parse()
 	fail := func(err error) {
 		fmt.Fprintln(os.Stderr, err)
@@ -58,7 +64,13 @@ func main() {
 		fail(fmt.Errorf("unknown -model %q (darknet v1/v2/v4 evals through the legacy letterbox path and is not supported here)", *model))
 	}
 	build := reg.Registry()[key]
-	b, err := build(80, *weights)
+	w := *weights
+	if stripped, err := stripOptimizerState(w); err != nil {
+		fail(err)
+	} else if stripped != "" {
+		w = stripped // 训练 checkpoint：opt.* 动量条目对推理不可见
+	}
+	b, err := build(80, w)
 	if err != nil {
 		fail(err)
 	}
@@ -70,20 +82,37 @@ func main() {
 		fail(fmt.Errorf("model %q has no Forward", key))
 	}
 
-	annData, err := os.ReadFile(*anns)
-	if err != nil {
-		fail(err)
+	var imgs []cocoImage
+	if *labels != "" && *anns == "" {
+		// -labels 口径：直接枚举 images 目录（COCO128 无 instances json）
+		entries, err := os.ReadDir(*images)
+		if err != nil {
+			fail(err)
+		}
+		for _, e := range entries {
+			n := strings.ToLower(e.Name())
+			if !e.IsDir() && (strings.HasSuffix(n, ".jpg") || strings.HasSuffix(n, ".jpeg") || strings.HasSuffix(n, ".png")) {
+				imgs = append(imgs, cocoImage{FileName: e.Name()})
+			}
+		}
+		sort.Slice(imgs, func(i, j int) bool { return imgs[i].FileName < imgs[j].FileName })
+	} else {
+		annData, err := os.ReadFile(*anns)
+		if err != nil {
+			fail(err)
+		}
+		var parsed struct {
+			Images []cocoImage `json:"images"`
+		}
+		if err := json.Unmarshal(annData, &parsed); err != nil {
+			fail(err)
+		}
+		imgs = parsed.Images
+		sort.Slice(imgs, func(i, j int) bool { return imgs[i].ID < imgs[j].ID })
 	}
-	var parsed struct {
-		Images []cocoImage `json:"images"`
-	}
-	if err := json.Unmarshal(annData, &parsed); err != nil {
-		fail(err)
-	}
-	imgs := parsed.Images
-	sort.Slice(imgs, func(i, j int) bool { return imgs[i].ID < imgs[j].ID })
 
 	var results []cocoResult
+	var mapImgs []goyolo.MAPImage // -labels 口径的逐图评估输入
 	var inferTotal time.Duration
 	evaluated := 0
 	for _, img := range imgs {
@@ -105,6 +134,14 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
+		mi := goyolo.MAPImage{W: float64(lb.SourceW), H: float64(lb.SourceH)}
+		if *labels != "" {
+			lbl, err := loadYoloLabels(filepath.Join(*labels, strings.TrimSuffix(img.FileName, filepath.Ext(img.FileName))+".txt"))
+			if err != nil {
+				fail(err)
+			}
+			mi.Labels = lbl
+		}
 		for _, d := range dets {
 			x1, y1, x2, y2 := lb.ScaleRect(d)
 			results = append(results, cocoResult{
@@ -113,11 +150,22 @@ func main() {
 				BBox:       []float64{x1, y1, x2 - x1, y2 - y1},
 				Score:      float64(d.Score),
 			})
+			if *labels != "" {
+				mi.Dets = append(mi.Dets, goyolo.MAPDet{Cls: d.Class, Score: d.Score, X1: x1, Y1: y1, X2: x2, Y2: y2})
+			}
+		}
+		if *labels != "" {
+			mapImgs = append(mapImgs, mi)
 		}
 		evaluated++
 		if evaluated%50 == 0 {
 			fmt.Printf("%d evaluated, %v/img\n", evaluated, inferTotal/time.Duration(evaluated))
 		}
+	}
+	if *labels != "" {
+		s := goyolo.EvaluateMAP(mapImgs)
+		fmt.Printf("MAP nc=%d images=%d dets=%d labels=%d mAP50 %.4f mAP50-95 %.4f\n",
+			s.NC, s.NImages, s.NDets, s.NLabels, s.MAP50, s.MAP5095)
 	}
 	buf, err := json.Marshal(results)
 	if err != nil {
@@ -127,4 +175,82 @@ func main() {
 		fail(err)
 	}
 	fmt.Printf("%s: %d detections over %d images, mean %v/img\n", *out, len(results), evaluated, inferTotal/time.Duration(evaluated))
+}
+
+// loadYoloLabels parses one ultralytics-convention label file (cls cx cy w h
+// normalized rows); a missing file is a background image (zero labels).
+func loadYoloLabels(path string) ([]goyolo.MAPLabel, error) {
+	buf, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []goyolo.MAPLabel
+	for _, line := range strings.Split(strings.TrimSpace(string(buf)), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 5 {
+			continue
+		}
+		c, err := strconv.Atoi(f[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		v := make([]float64, 4)
+		for i := range 4 {
+			if v[i], err = strconv.ParseFloat(f[i+1], 64); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		}
+		out = append(out, goyolo.MAPLabel{Cls: c, X: v[0], Y: v[1], W: v[2], H: v[3]})
+	}
+	return out, nil
+}
+
+// stripOptimizerState detects a training checkpoint (opt.* momentum entries
+// + layout marker) and writes a model-only copy next to it; plain weight
+// files return "". eval 只读模型张量，优化器状态键会让严格装载拒绝。
+func stripOptimizerState(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	// safetensors 头：前 8 字节小端长度 + JSON
+	var n uint64
+	if err := binary.Read(f, binary.LittleEndian, &n); err != nil {
+		return "", err
+	}
+	if n > 1<<24 {
+		return "", fmt.Errorf("%s: safetensors header too large", path)
+	}
+	header := make([]byte, n)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return "", err
+	}
+	if !bytes.Contains(header, []byte(`"opt.`)) {
+		return "", nil
+	}
+	st, err := goyolo.LoadSafetensorsFile[float32](path)
+	if err != nil {
+		return "", err
+	}
+	entries := map[string]any{}
+	for k, v := range st {
+		if strings.HasPrefix(k, "opt.") || k == "opt.layout" {
+			continue
+		}
+		entries[k] = v
+	}
+	out := path + ".modelonly.safetensors"
+	g, err := os.Create(out)
+	if err != nil {
+		return "", err
+	}
+	defer g.Close()
+	if err := gotorch.SaveST(g, entries); err != nil {
+		return "", err
+	}
+	return out, nil
 }

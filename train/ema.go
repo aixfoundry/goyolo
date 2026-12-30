@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/aixfoundry/gotorch"
+	"github.com/aixfoundry/gotorch/gpu"
 )
 
 // EMA is the ultralytics ModelEMA: exponential moving average of the model
@@ -25,7 +26,7 @@ func NewEMA(m Trainable, decay float64) *EMA {
 	e := &EMA{Decay: decay, shadow: map[string]*gotorch.Tensor[float32]{},
 		raw: map[string]*gotorch.Tensor[float32]{}}
 	for name, p := range m.Parameters() {
-		data := p.Detach().Data()
+		data := hostValues(p)
 		cp, err := gotorch.TensorFrom(append([]float32(nil), data...), p.Shape())
 		if err != nil {
 			panic(err) // shape came from a live tensor; unreachable
@@ -38,18 +39,32 @@ func NewEMA(m Trainable, decay float64) *EMA {
 }
 
 // Update folds the current parameters into the shadow with the ramped decay
-// (called once per optimizer step, like ultralytics ema.update).
+// (called once per optimizer step, like ultralytics ema.update). GPU-chain
+// params are fetched per step (D2H only, the shadow stays host).
 func (e *EMA) Update() {
 	e.updates++
 	d := e.Decay * (1 - math.Exp(-float64(e.updates)/2000))
 	a := float32(1 - d)
 	for i, name := range e.names {
 		ema := e.shadow[name]
-		ed, pd := ema.Data(), e.tensors[i].Detach().Data()
+		ed, pd := ema.Data(), hostValues(e.tensors[i])
 		for j := range ed {
 			ed[j] = float32(d)*ed[j] + a*pd[j]
 		}
 	}
+}
+
+// hostValues returns a tensor's host values, fetching device-resident
+// tensors (Data panics on those; see trainer hostTensor).
+func hostValues(t *gotorch.Tensor[float32]) []float32 {
+	if t.Impl.Dev == nil {
+		return t.Detach().Data()
+	}
+	h, err := gpu.Fetch(t)
+	if err != nil {
+		panic("train: fetch resident tensor: " + err.Error()) // D2H failure is unrecoverable mid-train
+	}
+	return h.Data()
 }
 
 // CopyTo writes the shadow averages into the live model parameters,
