@@ -201,6 +201,21 @@ CPU/PCIe 开销而非内核时长（CUDA Graph 推理 6.9ms 跑全图的既有�
 容差内但浮点加法顺序变化经多 epoch 混沌放大轨迹分叉（「容差内 ≠ 训练
 等价」实例，记录备查）。
 
+**CUDA Graph 训练链验证状态（2026-12-31，gotorch d813264+5c83160）**：
+v8n b8 640² 图化（CaptureTrainGraph fwd+bwd 双窗、PCap=2048 驻留目标、
+梯度 arena 常驻零累积）实测 arena 4691 MiB（fwd 4557+bwd 134）；b16
+理论 ~2× 超出 24GB 共享卡余量（llama-server 常驻 12-14GB）——图化档位
+定 b8，b16 留待独占/更大显存卡。fwd 图捕获+短程回放 5/5 稳定；长程
+（15 iter 级）重放偶发挂死未收敛（疑 bwd 窗重放与 arena 槽/BN lerp 原地
+写交互，追查记录见 gotorch 5c83160 commit message），b8 端到端双跑数字
+待收敛后回填。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
+（nvidia-smi 无外部 compute 进程）后启动；nohup 后台跑的数字不作为质量
+结论——本轮一轮 10ep 后台 run 的 mAP 崩坏观测（0.0117）即显存竞争/
+并行 eval 的环境污染（权威矩阵 5 行前台 run 全部与代码状态对齐，epoch1
+loss 逐位一致），已归档不复现。**3ep 短窗 mAP 锚点**：v8n b16 640²
+mosaic-on 3ep 正常值 ≈0.60/0.48（基线锚 0.6097/0.4802、A/B 双向
+0.5996-0.6086 同带）——短窗 mAP 不可与 10ep 终值（0.686+）混读。
+
 （torch mAP 为训练器 final val：EMA 权重 + rect batch；rect=False 方形
 letterbox 追加轮——与 goyolo cmd/eval 同口径：v8n 0.748/0.565、v10n
 0.754/0.570。goyolo mAP 为 cmd/eval -labels on last_ema：v8n last
