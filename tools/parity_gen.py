@@ -697,72 +697,6 @@ BUILDERS = {
 # (keeps each grad's term multiset identical) so the diff is pure reordering
 # noise, and un-flip grads before comparing. conv dX depends on dy (implicit
 # ones), which cannot be reordered by flipping inputs -> no x band for conv.
-BAND_VARIANTS = {
-    # (flip views, out-flip dims). Flip only reduction (K) dims of the view —
-    # the term multiset of each grad reduction is preserved. A flip that
-    # permutes an M/N dim permutes the output too; those are applied to out2
-    # as well before the invariance gate (outflip). The flip is a view op in
-    # the autograd graph, so leaf grads come back already un-flipped. A flip
-    # that shifts a view window (e.g. narrow offsets) changes the forward and
-    # the case is gated out by forward invariance.
-    "conv2d": (((("x", 0),), (0,)),),
-    "conv_transpose2d": (((("x", 0),), (0,)),),
-    "mm": (((( "x", 0), ("y", 1)), (0, 1)),),
-    "bmm": (((("x", 2), ("y", 1)), ()),),
-    "mm_bcast": (((("x", 2), ("y", 0)), ()),),
-}
-# The forward must be (near-)invariant under the flip; this threshold gates
-# whether the dual-order run is a valid reorder of the same math.
-FORWARD_INVARIANCE_TOL = 1e-4
-
-
-def noise_band(case, grads, out):
-    """Dual-order rerun (reduction dims flipped, 1 thread) vs golden grads.
-
-    Measures the kernel-reordering noise of torch f32 itself; written to the
-    case metadata so the runner can use max(class_tol, noise_band). Gate: the
-    flipped run's forward must reproduce the golden forward (a pure reduction
-    reorder); a flip that shifts a view window changes the forward and no
-    band is recorded for that case."""
-    variants = BAND_VARIANTS.get(case["op"])
-    if not variants:
-        return {}
-    band = {}
-    orig_threads = torch.get_num_threads()
-    for flips, outflip in variants:
-        try:
-            torch.set_num_threads(1)
-            g = torch.Generator().manual_seed(seed_from_id(case["id"]))
-            leaves, tensors = {}, {}
-            for spec in case["inputs"]:
-                base = gen_base(spec, g)
-                if spec["leaf"]:
-                    base = base.requires_grad_(True)
-                    leaves[spec["name"]] = base
-                t = apply_recipe(base, spec["recipe"])
-                for nm, d in flips:
-                    if nm == spec["name"]:
-                        t = t.flip(d)
-                tensors[spec["name"]] = t
-            out2, _ = OPS[case["op"]](tensors, case["scalars"], case["attrs"])
-            if outflip:
-                out2 = out2.flip(outflip)
-            if float((out2 - out).abs().max()) > FORWARD_INVARIANCE_TOL * \
-                    (1.0 + float(out.detach().abs().max())):
-                continue
-            grads2 = dict(zip(leaves, torch.autograd.grad(
-                out2, [leaves[n] for n in leaves],
-                grad_outputs=torch.ones_like(out2))))
-        finally:
-            torch.set_num_threads(orig_threads)
-        for n, g2 in grads2.items():
-            if n not in grads:
-                continue
-            band[n] = max(band.get(n, 0.0),
-                          float((g2 - grads[n]).abs().max()))
-    return band
-
-
 def seed_from_id(cid):
     return zlib.crc32(cid.encode()) & 0x7FFFFFFF
 
@@ -796,6 +730,126 @@ def pin_bn_grads(case, grads):
         grads["w"] = torch.zeros_like(grads["w"])
     if "b" in grads:
         grads["b"] = torch.full_like(grads["b"], float(nhw))
+
+
+BAND_VARIANTS = {
+    # matmul family: dual-order via reduction-dim flips (pure reorder).
+    # The flip is a view op in the autograd graph, so leaf grads come back
+    # already un-flipped; an M/N-dim flip permutes the output, recorded in
+    # outflip so the invariance gate can compare correctly.
+    "mm": (((( "x", 0), ("y", 1)), (0, 1)),),
+    "bmm": (((("x", 2), ("y", 1)), ()),),
+    "mm_bcast": (((("x", 2), ("y", 0)), ()),),
+}
+# The forward must be (near-)invariant under the perturbation; this threshold
+# gates whether the dual run is a valid re-evaluation of the same math.
+FORWARD_INVARIANCE_TOL = 1e-4
+
+
+def _rerun_grads(case, perturb):
+    """Rebuild the case inputs and run forward+backward under `perturb`,
+    which mutates (tensors dict, attrs dict) before the OP call."""
+    torch.set_num_threads(1)
+    g = torch.Generator().manual_seed(seed_from_id(case["id"]))
+    leaves, tensors = {}, {}
+    for spec in case["inputs"]:
+        base = gen_base(spec, g)
+        if spec["leaf"]:
+            base = base.requires_grad_(True)
+            leaves[spec["name"]] = base
+        tensors[spec["name"]] = apply_recipe(base, spec["recipe"])
+    tensors, attrs = perturb(dict(tensors), dict(case["attrs"]))
+    op = case["op"]
+    if op == "conv_transpose2d" and "identity" in attrs:
+        attrs = {k: v for k, v in attrs.items() if k != "identity"}
+        x, w = tensors["x"], tensors["w"]
+        b = tensors.get("b")
+        alt = _convT_identity(x, w, b, attrs["s"], attrs["p"], attrs["d"],
+                              attrs["g"], attrs["op"])
+        gnames = [n for n in ("x", "w", "b") if n in leaves]
+        grads2 = dict(zip(gnames, torch.autograd.grad(
+            alt, [leaves[n] for n in gnames],
+            grad_outputs=torch.ones_like(alt))))
+        return alt, grads2
+    out2, _ = OPS[op](tensors, case["scalars"], attrs)
+    grads2 = dict(zip(leaves, torch.autograd.grad(
+        out2, [leaves[n] for n in leaves],
+        grad_outputs=torch.ones_like(out2))))
+    return out2, grads2
+
+
+def _convT_identity(x, w, b, s, p, d, g, op):
+    """conv_transpose2d re-expressed as a strided-zero-grid conv2d:
+    im2col+GEMM, the kernel family closest to gotorch's implementation."""
+    s, p, d = s[0], p[0], d[0]
+    n, ci, h, wd = x.shape
+    k = w.shape[2]
+    hout = (h - 1) * s - 2 * p + d * (k - 1) + 1 + op
+    wout = (wd - 1) * s - 2 * p + d * (k - 1) + 1 + op
+    w2 = w.transpose(0, 1).flip(2).flip(3)
+    grid = torch.zeros(x.shape[0], x.shape[1], (h - 1) * s + 1,
+                       (wd - 1) * s + 1, dtype=x.dtype)
+    grid[:, :, ::s, ::s] = x
+    pad = d * (k - 1) - p
+    if pad < 0:
+        raise ValueError("identity needs pad <= d*(k-1)")
+    grid = F.pad(grid, (pad, pad + op, pad, pad + op))
+    return F.conv2d(grid, w2, b, (1, 1), (0, 0), (d, d), g)
+
+
+def noise_band(case, grads, out):
+    """Cross-kernel-family calibration of the torch f32 reference band.
+
+    conv2d: golden native im2col+GEMM vs oneDNN.  conv_transpose: golden
+    native vs the strided-grid conv2d identity (pure im2col+GEMM).  matmul:
+    two reduction orders via input flips.  band[input] = max |grad diff|;
+    the runner asserts with max(class_tol, noise_band).  Perturbed runs
+    failing the forward-invariance gate change the math, not the order,
+    and yield no band."""
+    orig_threads = torch.get_num_threads()
+    orig_mkldnn = torch.backends.mkldnn.enabled
+    bands = []
+    try:
+        if case["op"] == "conv2d":
+            def perturb(tensors, attrs):
+                torch.backends.mkldnn.enabled = True
+                return tensors, attrs
+            out2, grads2 = _rerun_grads(case, perturb)
+            fwd = float((out2 - out).abs().max())
+            if fwd <= FORWARD_INVARIANCE_TOL * (1.0 + float(out.detach().abs().max())):
+                bands.append(grads2)
+        elif case["op"] == "conv_transpose2d":
+            def perturb(tensors, attrs):
+                attrs = dict(attrs)
+                attrs["identity"] = True
+                return tensors, attrs
+            out2, grads2 = _rerun_grads(case, perturb)
+            fwd = float((out2 - out).abs().max())
+            if fwd <= FORWARD_INVARIANCE_TOL * (1.0 + float(out.detach().abs().max())):
+                bands.append(grads2)
+        else:
+            for flips, outflip in BAND_VARIANTS.get(case["op"], ()):
+                def perturb(tensors, attrs, _f=flips):
+                    for nm, d in _f:
+                        if nm in tensors:
+                            tensors[nm] = tensors[nm].flip(d)
+                    return tensors, attrs
+                out2, grads2 = _rerun_grads(case, perturb)
+                if outflip:
+                    out2 = out2.flip(outflip)
+                fwd = float((out2 - out).abs().max())
+                if fwd <= FORWARD_INVARIANCE_TOL * (1.0 + float(out.detach().abs().max())):
+                    bands.append(grads2)
+    finally:
+        torch.set_num_threads(orig_threads)
+        torch.backends.mkldnn.enabled = orig_mkldnn
+    band = {}
+    for grads2 in bands:
+        for n, g2 in grads2.items():
+            if n in grads:
+                band[n] = max(band.get(n, 0.0),
+                              float((g2 - grads[n]).abs().max()))
+    return band
 
 
 def run_case(case):

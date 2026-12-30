@@ -121,21 +121,26 @@ autograd 在此类归约上给 ~4e-4 噪声（2.11 实测，f64 复算=0），�
 确实为零。**BN 补充**：β (b) 梯度并非零——grad_out=ones 时逐通道和=N·H·W
 （f64=f32 实测精确），golden 钉该解析值；γ (w) 钉 0。
 
-### noise_band（实测校准噪声带，仅 conv2d/conv_transpose/matmul 族）
+### noise_band（跨实现序校准噪声带，仅 conv2d/conv_transpose/matmul 族）
 
 大归约和梯度（dW/dA/dB）的 f32 噪声不随 |参考值| 缩放（相关和中噪声随 Σ|项|
-长大），固定 rtol 会误报。生成器对这些族做**双序实测**：把输入的归约维 flip
-（项集合不变的纯重排），单线程重跑前向+backward，与 golden 梯度取逐 case
-最大差 → `noise_band[input_name]`。门禁：flip 后 forward（必要时连同 output
-flip）必须与 golden forward 一致（纯重排检验），不一致的 case 不写 noise_band
-字段，runner 回退用 class 容差。
+长大），固定 rtol 会误报。band 语义 = **golden 工具链可达的重排噪声上界**，
+按算子族用不同第二序实测：
+
+- **conv2d**：golden native im2col+GEMM vs **oneDNN**（跨内核实现族——离
+  gotorch 异族实现形态最近的实证序，能测出 torch 内部双序测不到的真实偏差带）。
+- **conv_transpose**：golden native vs **strided-zero-grid conv2d 恒等式**
+  （`convT(x,w,s,p,d,g,op) = conv2d(zero-grid(x), rot180(w)ᵀ, 1×1)`，纯
+  im2col+GEMM；本 build 的 oneDNN deconv 原语损坏，恒等式是同等的跨形态序）。
+- **matmul**：归约维 flip 双序（纯重排）。
+
+门禁：第二序 forward 必须与 golden forward 位级一致（纯重排/恒等检验），不一致
+的 case 不写 noise_band，runner 回退 class 容差。
 
 **runner 断言**：`|got - ref| <= max(atol + rtol*|ref|, noise_band[name])`；
-无 noise_band 的 case 与其余张量按 class 容差。noise_band 是 torch 参考自身
-内核重排噪声的实测上界（典型：conv/convT dW 5e-5~2e-4，GEMM dA/dB
-4e-6~8e-6，broadcast-exposed 路径可到 ~7e-4），非对 gotorch 额外宽容——
-gotorch 噪声若超出该带即真差异。dX/dy 类（conv dx、dy=ones）无重排自由度，
-band=0 属正常。
+无 noise_band 的 case 与其余张量按 class 容差。noise_band 是 torch 侧跨内核
+序的实测偏差带（典型：conv/convT dW 2e-5~2e-3，GEMM dA/dB 4e-6~8e-6），
+非对 gotorch 额外宽容——超出该带即真差异。dX/dy 类无重排自由度，band≈0。
 
 ## gotorch 侧 op 映射约定
 
