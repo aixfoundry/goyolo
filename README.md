@@ -128,8 +128,10 @@ python3 tools/export_v7_golden.py -w yolov7.pt   # v7（需 WongKinYiu/yolov7 �
 > [docs/bench_matrix.md](../gotorch/docs/bench_matrix.md)。最新结论：GPU
 > 推理/训练 **14/14 全通**，gotorch GPU 训练单步 0.07–3.4s（v2 72ms →
 > v7 3.2s），对 torch cuda best 约 1.5–30× 差距（decode 未融合 + 共享机
-> 背景负载）；v8n/v10n 10ep COCO128 **收敛级训练对比**（同数据/超参，
-> 含 mAP 与交叉验证）同文档"训练收敛对比"章节。
+> 背景负载）；v8n/v10n 10ep COCO128 **收敛级训练对比**（mosaic 全程开启
+> 双侧对齐口径：v8n goyolo 权重交叉验证 0.747/0.571 与 torch 基线
+> 0.748/0.565 打平；v10n 0.709/0.529 vs 0.754/0.570，残差见归因）同
+> 文档"训练收敛对比"章节。
 
 YOLOv7/v3u/v4/v1 前向延迟（本机 32 线程）：
 
