@@ -4,7 +4,10 @@
 //	goyolo-train -model v8n -data ~/datasets/coco128 -epochs 50 -batch 16
 //
 // Checkpoints land in -out (params + SGD momentum buffers, resumable via
-// -resume). Augmentation: horizontal flip only; mosaic/mixup off. The
+// -resume). Augmentation defaults mirror ultralytics: mosaic 1.0
+// (close_mosaic 10), affine scale 0.5 / translate 0.1 (114 border), HSV
+// h 0.015 / s 0.7 / v 0.4, fliplr 0.5 (pass a negative flag value to
+// disable a default-on aug; 0 is the off sentinel for flips). The
 // optimizer loop mirrors ultralytics engine/trainer.py: SGD(nesterov) over
 // bias/bn/weight groups, grad accumulation nbs/batch (default 64), warmup
 // with the 100-iteration floor, per-epoch linear decay to -lrf, gradient
@@ -36,6 +39,14 @@ func main() {
 	wd := flag.Float64("weight-decay", 0.0005, "SGD weight decay")
 	warmup := flag.Float64("warmup-epochs", 3, "linear warmup epochs")
 	flip := flag.Float64("flip", 0.5, "horizontal flip probability")
+	flipUD := flag.Float64("flipud", 0.0, "vertical flip probability")
+	mosaic := flag.Float64("mosaic", 1.0, "4-image mosaic probability (negative disables)")
+	closeMosaic := flag.Int("close-mosaic", 10, "mosaic off for the final N epochs (negative keeps mosaic on)")
+	scale := flag.Float64("scale", 0.5, "affine scale gain ± (negative disables)")
+	translate := flag.Float64("translate", 0.1, "affine translation fraction ± (negative disables)")
+	hsvH := flag.Float64("hsv-h", 0.015, "HSV hue gain (negative disables)")
+	hsvS := flag.Float64("hsv-s", 0.7, "HSV saturation gain (negative disables)")
+	hsvV := flag.Float64("hsv-v", 0.4, "HSV value gain (negative disables)")
 	ema := flag.Float64("ema", 0.9999, "parameter EMA decay (0 disables)")
 	device := flag.String("device", "cpu", "cpu | gpu (resident params/grads/SGD via gotorch/gpu)")
 	out := flag.String("out", "", "checkpoint dir (default runs/<model>)")
@@ -89,7 +100,11 @@ func main() {
 		Cfg: train.Config{
 			Epochs: *epochs, BatchSize: *batch,
 			Lr0: *lr0, Lrf: *lrf, Momentum: 0.937, WeightDecay: *wd,
-			WarmupEpochs: *warmup, FlipP: *flip, EMADecay: *ema,
+			WarmupEpochs: *warmup, FlipP: *flip, FlipUDP: *flipUD,
+			Mosaic: *mosaic, CloseMosaic: *closeMosaic,
+			Scale: *scale, Translate: *translate,
+			HSVH: *hsvH, HSVS: *hsvS, HSVV: *hsvV,
+			EMADecay: *ema,
 			FreezeBN: b.FreezeBN,
 			Seed:     1, OutDir: *out, Log: os.Stdout,
 			Gain: b.Gain,

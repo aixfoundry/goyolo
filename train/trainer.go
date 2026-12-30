@@ -38,7 +38,17 @@ type Config struct {
 	WarmupEpochs   float64 // linear lr warmup over this many epochs (torch floor: 100 iterations when > 0)
 	NominalBatch   float64 // torch nbs: gradient accumulation target (0 → 64)
 	ClipNorm       float64 // global grad-norm clip per optimizer step, torch clip_grad_norm_ (0 → 10; negative disables)
-	FlipP          float64 // horizontal flip probability
+	FlipP          float64 // horizontal flip probability (0 disables)
+	FlipUDP        float64 // vertical flip probability (0 disables)
+	Mosaic         float64 // 4-image mosaic probability (0 → official 1.0; negative disables)
+	CloseMosaic    int     // mosaic off once remaining epochs (current incl.) ≤ this (0 → official 10; negative keeps mosaic)
+	Scale          float64 // affine scale gain ± (0 → official 0.5; negative disables)
+	Translate      float64 // affine translation fraction ± of imgsz (0 → official 0.1; negative disables)
+	HSVH           float64 // hue jitter gain (0 → official 0.015; negative disables)
+	HSVS           float64 // saturation jitter gain (0 → official 0.7; negative disables)
+	HSVV           float64 // value jitter gain (0 → official 0.4; negative disables)
+	MixUp          float64 // mixup probability — parameter place only, not implemented (official default 0.0 = off)
+	CopyPaste      float64 // copy-paste fraction — parameter place only, not implemented (official default 0.0 = off)
 	EMADecay       float64 // parameter EMA decay (0 disables; ultralytics uses 0.9999)
 	FreezeBN       bool    // keep BatchNorms in eval mode (v1: its "BNs" hold darknet conv biases, batch stats would corrupt them)
 	Seed           int64
@@ -93,6 +103,27 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 	if cfg.WarmupBiasLr == 0 {
 		cfg.WarmupBiasLr = 0.1
 	}
+	if cfg.Mosaic == 0 {
+		cfg.Mosaic = 1 // default.yaml mosaic
+	}
+	if cfg.CloseMosaic == 0 {
+		cfg.CloseMosaic = 10 // default.yaml close_mosaic
+	}
+	if cfg.Scale == 0 {
+		cfg.Scale = 0.5 // default.yaml scale
+	}
+	if cfg.Translate == 0 {
+		cfg.Translate = 0.1 // default.yaml translate
+	}
+	if cfg.HSVH == 0 {
+		cfg.HSVH = 0.015 // default.yaml hsv_h
+	}
+	if cfg.HSVS == 0 {
+		cfg.HSVS = 0.7 // default.yaml hsv_s
+	}
+	if cfg.HSVV == 0 {
+		cfg.HSVV = 0.4 // default.yaml hsv_v
+	}
 	if cfg.Seed == 0 {
 		cfg.Seed = 1
 	}
@@ -144,6 +175,7 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		// max(1−e/epochs,0)·(1−lrf)+lrf，lr = lr0·lf）
 		epochLr := cfg.Lr0 * (math.Max(1-float64(epoch)/float64(cfg.Epochs), 0)*(1-cfg.Lrf) + cfg.Lrf)
 		idx := shuffled(n, rng)
+		mosaicP := mosaicForEpoch(cfg, epoch)
 		var sums [3]float64
 		var count int
 		for start := 0; start < n; start += cfg.BatchSize {
@@ -170,7 +202,12 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			if biasLr >= 0 && len(groups) > 0 { // group 0 = bias (NewSGD layout)
 				groups[0].LR = biasLr
 			}
-			x, batches, err := t.Data.Batch(idx[start:end], BatchOptions{FlipP: cfg.FlipP, Seed: cfg.Seed + int64(step)})
+			x, batches, err := t.Data.Batch(idx[start:end], BatchOptions{
+				FlipP: cfg.FlipP, FlipUDP: cfg.FlipUDP, MosaicP: mosaicP,
+				Scale: cfg.Scale, Translate: cfg.Translate,
+				HSVH: cfg.HSVH, HSVS: cfg.HSVS, HSVV: cfg.HSVV,
+				Seed: cfg.Seed + int64(step),
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -441,6 +478,20 @@ func remapLegacySGDState(m *nn.Module[float32], sd optim.StateDict) (optim.State
 // and batch composition across runs).
 func shuffled(n int, rng *rand.Rand) []int {
 	return rng.Perm(n)
+}
+
+// mosaicForEpoch transcribes the official close_mosaic gate: mosaic runs
+// until the remaining epochs (current one included) drop to CloseMosaic
+// (engine/trainer.py "epoch == epochs - close_mosaic"; a run of exactly
+// CloseMosaic epochs trains mosaic-free). CloseMosaic < 0 keeps mosaic on.
+func mosaicForEpoch(cfg Config, epoch int) float64 {
+	if cfg.Mosaic <= 0 {
+		return 0
+	}
+	if cfg.CloseMosaic >= 0 && cfg.Epochs-epoch <= cfg.CloseMosaic {
+		return 0
+	}
+	return cfg.Mosaic
 }
 
 // NewSGD builds the trainer's SGD over the model parameters in the official

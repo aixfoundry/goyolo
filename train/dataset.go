@@ -2,11 +2,13 @@ package train
 
 import (
 	"fmt"
+	"image"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/aixfoundry/gotorch"
 
@@ -21,6 +23,11 @@ type Dataset struct {
 	ImgSz int
 	// one entry per image: original-image normalized xywh targets
 	Samples []Sample
+
+	// decoded-patch cache (mosaic reads three extra images per slot);
+	// guarded by patchMu, bounded by patchCacheLimit
+	patchMu    sync.Mutex
+	patchCache map[string]patch
 }
 
 // Sample is one image and its ground-truth objects.
@@ -38,7 +45,7 @@ func LoadYoloDataset(root string, imgSz int) (*Dataset, error) {
 	if err != nil {
 		return nil, fmt.Errorf("goyolo/train: read %s: %w", imgDir, err)
 	}
-	d := &Dataset{Root: root, ImgSz: imgSz}
+	d := &Dataset{Root: root, ImgSz: imgSz, patchCache: map[string]patch{}}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -114,15 +121,25 @@ func LetterboxTargets(ts []Target, lb goyolo.Letterbox) []Target {
 	return out
 }
 
-// BatchOptions carries the per-batch knobs.
+// BatchOptions carries the per-batch knobs (raw values: 0 disables each
+// augmentation; the official-default application lives in Trainer.Fit,
+// which passes its Config defaults here).
 type BatchOptions struct {
-	FlipP float64 // horizontal flip probability per image (0 disables)
-	Seed  int64
+	FlipP     float64 // horizontal flip probability per image (0 disables)
+	FlipUDP   float64 // vertical flip probability per image (0 disables)
+	MosaicP   float64 // 4-image mosaic probability (0 disables)
+	Scale     float64 // random affine scale gain ± (0 = identity)
+	Translate float64 // random affine translation fraction ± of imgsz (0 = identity)
+	HSVH      float64 // hue jitter gain (0 disables)
+	HSVS      float64 // saturation jitter gain (0 disables)
+	HSVV      float64 // value jitter gain (0 disables)
+	Seed      int64
 }
 
-// Batch builds one training batch: the stacked [B,3,imgsz,imgsz] letterboxed
-// input and per-image targets in the letterboxed-pixel normalized space the
-// loss expects.
+// Batch builds one training batch: the stacked [B,3,imgsz,imgsz] input and
+// per-image targets in the imgsz-pixel normalized space the loss expects.
+// Pipeline per slot (ultralytics v8_transforms order): mosaic → affine
+// scale/translate (114 border) → HSV → vertical flip → horizontal flip.
 func (d *Dataset) Batch(idx []int, opt BatchOptions) (*gotorch.Tensor[float32], [][]Target, error) {
 	rng := rand.New(rand.NewSource(opt.Seed))
 	n := d.ImgSz
@@ -133,13 +150,44 @@ func (d *Dataset) Batch(idx []int, opt BatchOptions) (*gotorch.Tensor[float32], 
 			return nil, nil, fmt.Errorf("goyolo/train: index %d out of range", i)
 		}
 		s := d.Samples[i]
-		x, lb, err := goyolo.LoadImageSquare(s.ImagePath, n)
+		// mosaic roll always consumes a draw (official random.uniform(0,1))
+		base, err := d.loadPatch(s, n)
 		if err != nil {
-			return nil, nil, fmt.Errorf("goyolo/train: %s: %w", s.ImagePath, err)
+			return nil, nil, err
 		}
-		data := x.Data()
-		flip := opt.FlipP > 0 && rng.Float64() < opt.FlipP
-		if flip { // CHW: reverse the W dim of every (c, h) row
+		var img *image.RGBA
+		var boxes []xyxyBox
+		if opt.MosaicP > 0 && rng.Float64() < opt.MosaicP {
+			img, boxes, err = d.mosaic(base, s, n, rng)
+			if err != nil {
+				return nil, nil, err
+			}
+		} else {
+			img = base.img
+			boxes = pixelTargets(s.Targets, base.w(), base.h())
+		}
+		// affine: scale then size-scaled translation, official draw order
+		scale := 1 + (2*rng.Float64()-1)*opt.Scale
+		tx := (0.5 + (2*rng.Float64()-1)*opt.Translate) * float64(n)
+		ty := (0.5 + (2*rng.Float64()-1)*opt.Translate) * float64(n)
+		cw, ch := img.Bounds().Dx(), img.Bounds().Dy()
+		img = affine(img, n, scale, tx, ty)
+		boxes = affineTargets(boxes, cw, ch, n, scale, tx, ty)
+		applyHSV(img, opt.HSVH, opt.HSVS, opt.HSVV, rng)
+		data := chwFloat(img, n, n)
+		flipUD := opt.FlipUDP > 0 && rng.Float64() < opt.FlipUDP
+		if flipUD { // CHW: reverse the H dim
+			for c := range 3 {
+				for l, r := 0, n-1; l < r; l, r = l+1, r-1 {
+					top, bot := data[(c*n*n)+l*n:(c*n*n)+l*n+n], data[(c*n*n)+r*n:(c*n*n)+r*n+n]
+					for x := range n {
+						top[x], bot[x] = bot[x], top[x]
+					}
+				}
+			}
+		}
+		flipLR := opt.FlipP > 0 && rng.Float64() < opt.FlipP
+		if flipLR { // CHW: reverse the W dim of every (c, h) row
 			for c := range 3 {
 				for y := range n {
 					row := data[(c*n*n)+y*n : (c*n*n)+y*n+n]
@@ -150,8 +198,13 @@ func (d *Dataset) Batch(idx []int, opt BatchOptions) (*gotorch.Tensor[float32], 
 			}
 		}
 		flat = append(flat, data...)
-		ts := LetterboxTargets(s.Targets, lb)
-		if flip { // horizontal flip mirrors x centers
+		ts := normBoxes(boxes, n)
+		if flipUD { // vertical flip mirrors y centers
+			for j := range ts {
+				ts[j].Y = 1 - ts[j].Y
+			}
+		}
+		if flipLR { // horizontal flip mirrors x centers
 			for j := range ts {
 				ts[j].X = 1 - ts[j].X
 			}
@@ -163,4 +216,35 @@ func (d *Dataset) Batch(idx []int, opt BatchOptions) (*gotorch.Tensor[float32], 
 		return nil, nil, err
 	}
 	return x, batches, nil
+}
+
+// pixelTargets converts normalized xywh targets (center form) into
+// canvas-pixel xyxy.
+func pixelTargets(ts []Target, w, h int) []xyxyBox {
+	out := make([]xyxyBox, len(ts))
+	for i, t := range ts {
+		out[i] = xyxyBox{
+			cls: t.Cls,
+			x1:  float32((t.X - t.W/2) * float32(w)),
+			y1:  float32((t.Y - t.H/2) * float32(h)),
+			x2:  float32((t.X + t.W/2) * float32(w)),
+			y2:  float32((t.Y + t.H/2) * float32(h)),
+		}
+	}
+	return out
+}
+
+// normBoxes is the inverse of pixelTargets (the loss target space).
+func normBoxes(boxes []xyxyBox, sz int) []Target {
+	out := make([]Target, len(boxes))
+	for i, b := range boxes {
+		out[i] = Target{
+			Cls: b.cls,
+			X:   (b.x1 + b.x2) / 2 / float32(sz),
+			Y:   (b.y1 + b.y2) / 2 / float32(sz),
+			W:   (b.x2 - b.x1) / float32(sz),
+			H:   (b.y2 - b.y1) / float32(sz),
+		}
+	}
+	return out
 }

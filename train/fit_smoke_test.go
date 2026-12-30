@@ -19,7 +19,7 @@ import (
 // makeSyntheticDataset writes n 320×240 PNGs (gray background + one bright
 // rectangle each) with matching YOLO labels — a deterministic stand-in for a
 // real dataset in the trainer smoke gate.
-func makeSyntheticDataset(t *testing.T, dir string, n int) {
+func makeSyntheticDataset(t testing.TB, dir string, n int) {
 	t.Helper()
 	for _, sub := range []string{"images", "labels"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
