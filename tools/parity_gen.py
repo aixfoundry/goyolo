@@ -713,23 +713,38 @@ def gen_base(spec, g):
     return x
 
 
-def pin_bn_grads(case, grads):
+def pin_bn_grads(case, grads, tensors=None):
     """Replace torch f32 noise with analytic truths for BN gamma/beta.
 
-    gamma (w): per-channel sums of normalized input vanish -> exact 0
-    (torch f32 autograd yields ~4e-4 noise, f64 recheck <=3e-10).
     beta (b): grad_out=ones => per-channel sum = N*H*W exactly
-    (f64 = f32 measured)."""
+    (f64 = f32 measured, train and eval).
+
+    gamma (w): training normalizes by batch stats, so per-channel sums of
+    xhat vanish -> exact 0 (torch f32 autograd noise ~4e-4, f64 <=3e-10).
+    In eval, xhat uses running stats: gamma_c = sum g*(x-rm)/sqrt(rv+eps)
+    is NOT zero; computed here in f64 closed form (torch f32 autograd is
+    equally noisy there)."""
     if not grads:
         return
     xs = case["inputs"][0]["shape"]
     nhw = 1
     for d in xs[:1] + xs[2:]:
         nhw *= d
-    if "w" in grads:
-        grads["w"] = torch.zeros_like(grads["w"])
     if "b" in grads:
         grads["b"] = torch.full_like(grads["b"], float(nhw))
+    if "w" not in grads:
+        return
+    training = case["attrs"]["training"]
+    if training:
+        grads["w"] = torch.zeros_like(grads["w"])
+        return
+    # eval: closed-form f64 gamma grad from the forward inputs
+    assert tensors is not None and "rm" in tensors and "rv" in tensors
+    x64 = tensors["x"].detach().double()
+    rm = tensors["rm"].detach().double()
+    rv = tensors["rv"].detach().double()
+    xhat = (x64 - rm.view(1, -1, 1, 1)) / torch.sqrt(rv.view(1, -1, 1, 1) + 1e-5)
+    grads["w"] = xhat.sum(dim=(0, 2, 3)).float()
 
 
 BAND_VARIANTS = {
@@ -887,7 +902,7 @@ def run_case(case):
     grads = dict(zip(leaves, torch.autograd.grad(out, [leaves[n] for n in leaves],
                                                  grad_outputs=seed)))
     if case["op"] == "batch_norm":
-        pin_bn_grads(case, grads)
+        pin_bn_grads(case, grads, tensors)
     return out, aux, grads, bases
 
 
@@ -1003,33 +1018,42 @@ def selfcheck(n, outdir, sample_seed=42):
         rtol, atol = SELFCHECK_TOL[c["tol"]["class"]]
         ok, msg = True, []
         if c["op"] == "batch_norm":
-            # analytic-truth check: f64 recomputation of gamma/beta grads must
-            # be ~0; golden pins exact zeros, the torch f32 grads are noise.
+            # analytic-truth check: f64 recomputation of gamma/beta grads
+            # must match the pinned values. training: gamma 0 (batch-stats
+            # normalization), beta N*H*W. eval: gamma = f64 closed form
+            # sum g*(x-rm)/sqrt(rv+eps), beta N*H*W.
             t64 = {s["name"]: apply_recipe(
                 read_tensor(outdir, blob, s["blob"]).double(), s["recipe"])
                 for s in c["inputs"]}
+            xs = c["inputs"][0]["shape"]  # logical (viewed) shape
+            nhw = 1
+            for d in xs[:1] + xs[2:]:
+                nhw *= d
+            refs = {"b": torch.full_like(grads.get("b", torch.empty(0)),
+                                         float(nhw)).double()}
+            if c["attrs"]["training"]:
+                refs["w"] = torch.zeros_like(refs["b"])
+            else:
+                xh = (t64["x"] - t64["rm"].view(1, -1, 1, 1)) / \
+                    torch.sqrt(t64["rv"].view(1, -1, 1, 1) + 1e-5)
+                refs["w"] = xh.sum(dim=(0, 2, 3))
             names64 = [n for n in ("w", "b") if n in t64]
             if names64:
                 for n in names64:
                     t64[n] = t64[n].requires_grad_(True)
                 o64, _ = OPS["batch_norm"](t64, c["scalars"], c["attrs"])
-                xs = c["inputs"][0]["blob"]["shape"]
-                nhw = 1
-                for d in xs[:1] + xs[2:]:
-                    nhw *= d
                 for n, gv in zip(names64, torch.autograd.grad(
                         o64, [t64[n] for n in names64],
                         grad_outputs=torch.ones_like(o64))):
-                    ref = (0.0 if n == "w" else float(nhw))
+                    ref = refs[n]
                     m = (gv - ref).abs().max().item()
-                    if m > 1e-6 * max(1.0, ref):
+                    if m > 1e-6 * max(1.0, float(ref.abs().max())):
                         ok = False
                         msg.append("analytic truth violated: |grad.%s-ref|=%g"
                                    % (n, m))
             for n in ("w", "b"):
                 if n in grads:
-                    grads[n] = torch.zeros_like(grads["w"]) if n == "w" else \
-                        torch.full_like(grads["b"], float(nhw))
+                    grads[n] = refs[n].float().clone()
 
         def cmp(name, got, rec):
             nonlocal ok

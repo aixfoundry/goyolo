@@ -118,8 +118,12 @@ class（runner 可整体收紧，不得放宽）。
 求和恒为零），golden 直接写解析值（f32 零），不用 torch f32 生成值：torch f32
 autograd 在此类归约上给 ~4e-4 噪声（2.11 实测，f64 复算=0），存噪声等于把参考
 实现自身的舍入缺陷钉进合同。生成器对这类值在 selfcheck 里以 f64 重算验证真值
-确实为零。**BN 补充**：β (b) 梯度并非零——grad_out=ones 时逐通道和=N·H·W
-（f64=f32 实测精确），golden 钉该解析值；γ (w) 钉 0。
+确实为零。**BN 补充**：β (b) 梯度 = N·H·W（grad_out=ones 时逐通道和，f64=f32
+实测精确，train/eval 均成立）；γ (w) 梯度**仅在 training 下解析为零**（批次统计
+标准化 → Σx̂ₖ=0，torch f32 噪声 ~4e-4，f64 ≤3e-10）。**eval 模式 x̂ 用 running
+统计，Σ g·(x−rm)/√(rv+eps) ≠ 0**——γ 按 f64 闭式 `Σ(x−rm)/√(rv+eps)` 逐通道
+计算钉入 golden（torch f32 autograd 同样有噪声，不用；selfcheck 以 f64
+autograd 交叉验证闭式值）。
 
 ### noise_band（跨实现序校准噪声带，仅 conv2d/conv_transpose/matmul 族）
 
@@ -167,7 +171,7 @@ dX/dy 类无重排自由度处由双序自差给 ~0，由地板兜底。
 | add_s/sub_s/mul_s/div_s/fmod_s/pow_s | 标量形 | `t.AddS(s)` `SubS` `MulS` `DivS` `FmodS` `PowS(e)`（scalars.c） |
 | sum/mean/amax/amin | `x.sum(dim,keepdim)` | `t.Sum(dim,keepdim)` `Mean` `Amax` `Amin`（attrs.dim=null → 全局） |
 | softmax / log_softmax | `F.softmax(x,dim)` | `t.Softmax(dim)` `t.LogSoftmax(dim)` |
-| batch_norm | `F.batch_norm(...)` | `nn.NewBatchNorm2d[T](C, 0.1, 1e-5)` 或 `NativeBatchNormOut`；`aux.running_mean/var` 对比更新后 buffer（momentum=0.1, eps=1e-5）。**γ/β 梯度 golden 为解析零（见容差节的解析真值原则）** |
+| batch_norm | `F.batch_norm(...)` | `nn.NewBatchNorm2d[T](C, 0.1, 1e-5)` 或 `NativeBatchNormOut`；`aux.running_mean/var` 对比更新后 buffer（momentum=0.1, eps=1e-5）。**梯度解析钉值：β=N·H·W（train/eval）；γ=0 仅 training，eval γ=f64 闭式 Σ(x−rm)/√(rv+eps)（见容差节的解析真值原则）** |
 | conv2d | `F.conv2d(x,w,b,s,p,d,g)` | `Conv2d(x,w,b, stride,pad,dilation, groups)` / `nn.NewConv2d[T](in,out,[2]int{k},[2]int{s},[2]int{p},[2]int{d},bias,g)` |
 | conv_transpose2d | `F.conv_transpose2d(...)` | `ConvTranspose2d(...)`（attrs.op=output_padding；weight 布局 `(in, out/g, k, k)`，与 conv2d 相反） |
 | maxpool2d | `F.max_pool2d` | `MaxPool2d` / `nn.NewMaxPool2d[T](k,s,p)`（dilation 走 `MaxPool2d` 函数变体） |
