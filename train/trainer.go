@@ -57,8 +57,9 @@ type Config struct {
 	Seed           int64
 	OutDir         string // checkpoint directory (empty → no saving)
 	Log            io.Writer
-	Gain           *E2EGain // dual-head versions: per-epoch o2m→o2o decay, advanced at each epoch end (nil elsewhere)
-	GPU            bool     // device-resident chain: batch input H2D per step, grads/SGD/BN on gotorch/gpu (EMA shadow stays host, fetched per step)
+	Gain           *E2EGain  // dual-head versions: per-epoch o2m→o2o decay, advanced at each epoch end (nil elsewhere)
+	GPU            bool      // device-resident chain: batch input H2D per step, grads/SGD/BN on gotorch/gpu (EMA shadow stays host, fetched per step)
+	ProgressHook   *Progress // optional train-observability hook (progress line + results.csv); nil → legacy epoch log only
 }
 
 // Trainer trains a GateModel over a Dataset.
@@ -170,13 +171,26 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		ema = NewEMA(t.Model, cfg.EMADecay)
 	}
 	history := make([][3]float64, 0, cfg.Epochs)
+	var prog *Progress
+	if cfg.ProgressHook != nil {
+		prog = cfg.ProgressHook
+		prog.SetPlan(stepsPerEpoch)
+	}
 	var epochStart time.Time
 	totalStart := time.Now()
 	for epoch := range cfg.Epochs {
 		epochStart = time.Now()
+		if prog != nil {
+			if err := prog.OnStart(epoch + 1); err != nil {
+				return nil, fmt.Errorf("hook: %w", err)
+			}
+		}
 		// LambdaLR 每 epoch 一次 step：epoch 内 lr 恒定（lf =
 		// max(1−e/epochs,0)·(1−lrf)+lrf，lr = lr0·lf）
 		epochLr := cfg.Lr0 * (math.Max(1-float64(epoch)/float64(cfg.Epochs), 0)*(1-cfg.Lrf) + cfg.Lrf)
+		if prog != nil {
+			prog.SetLR(epochLr)
+		}
 		idx := shuffled(n, rng)
 		mosaicP := mosaicForEpoch(cfg, epoch)
 		var sums [3]float64
@@ -245,6 +259,12 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			for i := range sums {
 				sums[i] += items[i]
 			}
+			if prog != nil {
+				prog.SetItems(items[0], items[1], items[2])
+				if err := prog.OnStep(epoch+1, step+1, items[0]+items[1]+items[2]); err != nil {
+					return nil, fmt.Errorf("hook: %w", err)
+				}
+			}
 			count++
 			step++
 			// 驻留缓冲经 finalizer 释放，高速训练循环下 GC 滞后会抬显存
@@ -261,6 +281,11 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		history = append(history, mean)
 		if cfg.Gain != nil { // torch on_train_epoch_end: criterion.update()
 			cfg.Gain.Update()
+		}
+		if prog != nil {
+			if err := prog.OnEpoch(epoch+1, mean[0]+mean[1]+mean[2], 0, false); err != nil {
+				return nil, fmt.Errorf("hook: %w", err)
+			}
 		}
 		if cfg.Log != nil {
 			fmt.Fprintf(cfg.Log, "epoch %d/%d lr %.4g loss %.4f (box %.4f cls %.4f aux %.4f) %.1fs\n",

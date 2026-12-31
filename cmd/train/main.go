@@ -50,6 +50,7 @@ func main() {
 	ema := flag.Float64("ema", 0.9999, "parameter EMA decay (0 disables)")
 	device := flag.String("device", "cpu", "cpu | gpu (resident params/grads/SGD via gotorch/gpu)")
 	out := flag.String("out", "", "checkpoint dir (default runs/<model>)")
+	quiet := flag.Bool("quiet", false, "disable the progress line (results.csv still written)")
 	flag.Parse()
 
 	if *data == "" {
@@ -93,23 +94,29 @@ func main() {
 	fmt.Printf("%s: %d images, imgsz %d, epochs %d, batch %d, device %s, weights %s\n",
 		*model, len(ds.Samples), *imgsz, *epochs, *batch, *device, weightsPath)
 
+	// 进度行默认开（TTY 自动检测；重定向时 Progress 自动降级），
+	// -quiet 关闭线渲染（results.csv 不受影响）
+	cfg := train.Config{
+		Epochs: *epochs, BatchSize: *batch,
+		Lr0: *lr0, Lrf: *lrf, Momentum: 0.937, WeightDecay: *wd,
+		WarmupEpochs: *warmup, FlipP: *flip, FlipUDP: *flipUD,
+		Mosaic: *mosaic, CloseMosaic: *closeMosaic,
+		Scale: *scale, Translate: *translate,
+		HSVH: *hsvH, HSVS: *hsvS, HSVV: *hsvV,
+		EMADecay: *ema,
+		FreezeBN: b.FreezeBN,
+		Seed:     1, OutDir: *out, Log: os.Stdout,
+		Gain: b.Gain,
+		GPU:  gpuDev,
+	}
+	if !*quiet {
+		cfg.ProgressHook = train.NewProgress(cfg)
+	}
 	t := &train.Trainer{
 		Model: b.M,
 		Data:  ds,
 		Step:  b.Step,
-		Cfg: train.Config{
-			Epochs: *epochs, BatchSize: *batch,
-			Lr0: *lr0, Lrf: *lrf, Momentum: 0.937, WeightDecay: *wd,
-			WarmupEpochs: *warmup, FlipP: *flip, FlipUDP: *flipUD,
-			Mosaic: *mosaic, CloseMosaic: *closeMosaic,
-			Scale: *scale, Translate: *translate,
-			HSVH: *hsvH, HSVS: *hsvS, HSVV: *hsvV,
-			EMADecay: *ema,
-			FreezeBN: b.FreezeBN,
-			Seed:     1, OutDir: *out, Log: os.Stdout,
-			Gain: b.Gain,
-			GPU:  gpuDev,
-		},
+		Cfg:   cfg,
 	}
 	if b.Gain != nil {
 		b.Gain.Epochs = *epochs
