@@ -53,6 +53,7 @@ func main() {
 	conf := flag.Float64("conf", 0.001, "confidence threshold")
 	iou := flag.Float64("iou", 0.7, "NMS IoU threshold")
 	labels := flag.String("labels", "", "YOLO labels dir (images' stems + .txt): with it, ultralytics-style mAP50/mAP50-95 is computed directly")
+	ncFlag := flag.Int("nc", 80, "class count (0 = 80 COCO; nc20 checkpoints pass 20)")
 	flag.Parse()
 	fail := func(err error) {
 		fmt.Fprintln(os.Stderr, err)
@@ -70,7 +71,7 @@ func main() {
 	} else if stripped != "" {
 		w = stripped // 训练 checkpoint：opt.* 动量条目对推理不可见
 	}
-	b, err := build(80, w)
+	b, err := build(*ncFlag, w)
 	if err != nil {
 		fail(err)
 	}
