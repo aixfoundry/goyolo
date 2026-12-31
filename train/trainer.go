@@ -20,6 +20,8 @@ import (
 	"github.com/aixfoundry/goyolo"
 )
 
+var censusLog = os.Getenv("GOTORCH_CENSUS") != ""
+
 // Stepper is the per-version training closure: one batch forward + loss.
 // total must be the tracked scalar loss (backward target); items are the
 // detached (box, cls, third) components for logging.
@@ -249,6 +251,10 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			// 峰值——周期性 GC 促使 finalizer 及时执行
 			if cfg.GPU && step%32 == 0 {
 				runtime.GC()
+			}
+			if cfg.GPU && censusLog {
+				lb, lc := gpu.CensusResident()
+				fmt.Fprintf(cfg.Log, "census step %d: live %.1f MiB / %d bufs\n", step, float64(lb)/(1<<20), lc)
 			}
 		}
 		mean := [3]float64{sums[0] / float64(count), sums[1] / float64(count), sums[2] / float64(count)}
