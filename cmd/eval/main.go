@@ -131,7 +131,7 @@ func main() {
 			fail(fmt.Errorf("%s: %w", img.FileName, err))
 		}
 		inferTotal += time.Since(t0)
-		dets, err := reg.Decode(key, b.M, y, 80, *conf, *iou)
+		dets, err := reg.Decode(key, b.M, y, *ncFlag, *conf, *iou)
 		if err != nil {
 			fail(err)
 		}
