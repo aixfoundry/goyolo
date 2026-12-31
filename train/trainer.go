@@ -1,6 +1,7 @@
 package train
 
 import (
+	"runtime"
 	"fmt"
 	"io"
 	"math"
@@ -247,6 +248,11 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 		}
 		mean := [3]float64{sums[0] / float64(count), sums[1] / float64(count), sums[2] / float64(count)}
 		history = append(history, mean)
+		if cfg.GPU {
+			// 驻留缓冲经 finalizer 释放，高速训练循环下 GC 滞后会抬显存
+			// 峰值——周期性 GC 促使 finalizer 及时执行
+			runtime.GC()
+		}
 		if cfg.Gain != nil { // torch on_train_epoch_end: criterion.update()
 			cfg.Gain.Update()
 		}

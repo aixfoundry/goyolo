@@ -326,35 +326,31 @@ func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 			}
 		}
 	}
+	outShape := []int{b, c * stride * stride, h / stride, w / stride}
 	return gotorch.Custom("goyolo.v2reorg", []*gotorch.Tensor[T]{x},
 		func() (*gotorch.Tensor[T], error) {
 			if x.Impl.Dev != nil {
-				xf, ok := any(x).(*gotorch.Tensor[float32])
-				if !ok || gotorch.GPUHook == nil || gotorch.GPUHook.FetchToHost == nil || gotorch.GPUHook.ResidentFromHost == nil {
+				// 驻留前向：索引 gather 内核（单 D2D，无宿主 round-trip，
+				// CUDA Graph 捕获窗内合法）
+				if gotorch.GPUHook == nil || gotorch.GPUHook.IndexGather == nil {
 					return nil, fmt.Errorf("goyolo/v2: resident reorg needs gpu hooks (f32): %w", gpu.ErrUnsupported)
 				}
-				hf, err := gotorch.GPUHook.FetchToHost(xf)
-				if err != nil {
-					return nil, err
-				}
-				in := hf.Data()
-				out := make([]float32, outN)
-				for o, ii := range inIdx {
-					out[o] = in[ii]
-				}
-				ht, err := gotorch.New(out, b, c*stride*stride, h/stride, w/stride)
-				if err != nil {
-					return nil, err
-				}
-				ro, err := gpu.Resident(ht)
-				if err != nil {
-					return nil, err
-				}
-				rt, ok := any(ro).(*gotorch.Tensor[T])
+				xf, ok := any(x).(*gotorch.Tensor[float32])
 				if !ok {
-					return nil, fmt.Errorf("goyolo/v2: resident reorg round-trip is f32-only")
+					return nil, fmt.Errorf("goyolo/v2: resident reorg is f32-only")
 				}
-				return rt, nil
+				idx64 := make([]int64, len(inIdx))
+				for o, ii := range inIdx {
+					idx64[o] = int64(ii)
+				}
+				o, handled, err := gotorch.GPUHook.IndexGather(xf, idx64, outShape)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					return nil, fmt.Errorf("goyolo/v2: reorg gather hook did not handle")
+				}
+				return any(o).(*gotorch.Tensor[T]), nil
 			}
 			in := x.Data()
 			out := make([]T, outN)
@@ -365,7 +361,27 @@ func reorg[T gotorch.DType](x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 		},
 		func(g, _ *gotorch.Tensor[T]) ([]*gotorch.Tensor[T], error) {
 			if g.Impl.Dev != nil {
-				return nil, fmt.Errorf("goyolo/v2: reorg backward on resident grad (training runs on host): %w", gpu.ErrUnsupported)
+				// 驻留梯度：索引散布累加内核（reorg 索引单射，原子退化
+				// 为普通写；dst 预清零语义与宿主路径累加一致）
+				if gotorch.GPUHook == nil || gotorch.GPUHook.IndexScatterAdd == nil {
+					return nil, fmt.Errorf("goyolo/v2: reorg backward needs gpu hooks (f32): %w", gpu.ErrUnsupported)
+				}
+				gf, ok := any(g.ContiguousInto()).(*gotorch.Tensor[float32])
+				if !ok {
+					return nil, fmt.Errorf("goyolo/v2: reorg backward is f32-only")
+				}
+				idx64 := make([]int64, len(inIdx))
+				for o, ii := range inIdx {
+					idx64[o] = int64(ii)
+				}
+				o, handled, err := gotorch.GPUHook.IndexScatterAdd(gf, idx64, s)
+				if err != nil {
+					return nil, err
+				}
+				if !handled {
+					return nil, fmt.Errorf("goyolo/v2: reorg scatter hook did not handle")
+				}
+				return []*gotorch.Tensor[T]{any(o).(*gotorch.Tensor[T])}, nil
 			}
 			gd := g.Data()
 			gin := make([]T, b*c*h*w)
