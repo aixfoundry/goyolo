@@ -270,7 +270,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 		if err := total.Backward(nil); err != nil {
 			t.Fatal(err)
 		}
-		if step == 0 && os.Getenv("GATE_VERBOSE") != "" {
+		if step == 0 && goyolo.GateVerbose() {
 			verboseGolden(t, liveParams(m), gateTensors(t, p, p.Tag+"_train_grads.safetensors"), "grads0")
 		}
 		if step == 0 {
@@ -280,7 +280,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 			compareGoldenT(t, namedTensors(m), gateTensors(t, p, p.Tag+"_train_grads.safetensors"),
 				"grads", -1, p.GradRTol, nil)
 		}
-		if g, err := os.Stat(p.dir(fmt.Sprintf("%s_train_grads%d.safetensors", p.Tag, step))); err == nil && g != nil && step > 0 && os.Getenv("GATE_VERBOSE") != "" {
+		if g, err := os.Stat(p.dir(fmt.Sprintf("%s_train_grads%d.safetensors", p.Tag, step))); err == nil && g != nil && step > 0 && goyolo.GateVerbose() {
 			// post-step-0 gradients inherit the chaotic step-0 deviation
 			// (~3-5%: kernel noise crossed an assignment flip) — reported,
 			// not gated; the step-0 grad gate above is the backward check
@@ -294,7 +294,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 			}
 		}
 		opt.ZeroGrad()
-		if step == 0 && os.Getenv("GATE_VERBOSE") != "" {
+		if step == 0 && goyolo.GateVerbose() {
 			verboseGolden(t, liveParams(m), gateTensors(t, p, p.Tag+"_train_step0.safetensors"), "step0")
 		}
 		if step == 0 {
@@ -302,7 +302,7 @@ func RunGate(t *testing.T, load func() (GateModel, error), p GatePaths) {
 				"step0", p.StateATol, p.GradRTol, nil)
 		}
 	}
-	if os.Getenv("GATE_DUMP") != "" {
+	if goyolo.GateDump() {
 		if f, ferr := os.Create("/tmp/opencode/go_final.safetensors"); ferr == nil {
 			entries := map[string]any{}
 			for name, par := range liveParams(m) {

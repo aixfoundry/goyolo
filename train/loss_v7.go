@@ -3,9 +3,10 @@ package train
 import (
 	"fmt"
 	"math"
-	"os"
 
 	"github.com/aixfoundry/gotorch"
+
+	"github.com/aixfoundry/goyolo"
 )
 
 // V7Loss is the YOLOv7 ComputeLoss (utils/loss.py:422) transcribed with
@@ -182,7 +183,7 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 			return fail(uerr)
 		}
 		nObj := len(objCol)
-		if os.Getenv("V7DBG") != "" {
+		if goyolo.V7LossTrace() {
 			fmt.Println("V7DBG lvl", lvl, "nObj", nObj, "boxIdx", len(boxIdx), "clsIdx", len(clsIdx), "uni", uni.Numel(), "n", n)
 		}
 		objSeg, uerr := uni.Narrow(0, 0, nObj)

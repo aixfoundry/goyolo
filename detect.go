@@ -1,8 +1,6 @@
 package goyolo
 
 import (
-	"os"
-
 	"fmt"
 
 	"github.com/aixfoundry/gotorch"
@@ -147,9 +145,6 @@ func (d *DFL[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	}
 	return y.Reshape(b, 4, a)
 }
-
-// debugShapes prints Detect input shapes when set (temporary aid).
-var debugShapes = os.Getenv("GOYOLO_DEBUG_SHAPES") != ""
 
 // Detect is the ultralytics v8-family anchor-free head: per-scale box (cv2)
 // and class (cv3) branches, DFL decode, anchor decode to xywh×stride.
@@ -373,7 +368,7 @@ func catList[T gotorch.DType](xs []*gotorch.Tensor[T], head *ModuleList[T]) (*go
 }
 
 func (d *Detect[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
-	if debugShapes {
+	if debugShapes() {
 		for i, x := range xs {
 			fmt.Println("detect in", i, x.Shape())
 		}
