@@ -35,6 +35,7 @@ func main() {
 	batch := flag.Int("batch", 2, "batch size")
 	iters := flag.Int("iters", 3, "timed iterations")
 	warmup := flag.Int("warmup", 2, "warmup iterations")
+	mem := flag.Bool("mem", false, "report resident-memory peak (CensusPeak; resets before timed iters)")
 	flag.Parse()
 	build, ok := reg.Registry()[*model]
 	if !ok {
@@ -137,6 +138,7 @@ func main() {
 	}
 	var total time.Duration
 	best := time.Duration(1 << 62)
+	gpu.ResetCensusPeak() // 计时段前峰值归零（分段口径）
 	for i := range *iters {
 		t0 := time.Now()
 		if err := step(); err != nil {
@@ -154,6 +156,11 @@ func main() {
 			best = d
 		}
 	}
-	fmt.Printf("gpu mode=%s model=%s imgsz=%d batch=%d mean=%v best=%v iters=%d\n",
-		*mode, *model, imgsz, *batch, total/time.Duration(*iters), best, *iters)
+	peakS := ""
+	if *mem {
+		peak, _ := gpu.CensusPeak()
+		peakS = fmt.Sprintf(" gpu_peak=%.1fMiB", float64(peak)/(1<<20))
+	}
+	fmt.Printf("gpu mode=%s model=%s imgsz=%d batch=%d mean=%v best=%v iters=%d%s\n",
+		*mode, *model, imgsz, *batch, total/time.Duration(*iters), best, *iters, peakS)
 }
