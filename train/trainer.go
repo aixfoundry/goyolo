@@ -380,11 +380,14 @@ func (t *Trainer) saveCheckpoint(opt *optim.SGD[float32], path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if err := gotorch.SaveST(f, entries); err != nil {
-		return err
+	serr := gotorch.SaveST(f, entries)
+	if cerr := f.Close(); cerr != nil && serr == nil {
+		serr = cerr
 	}
-	return nil
+	if serr == nil {
+		infoCheckpoint(path)
+	}
+	return serr
 }
 
 // saveEMA writes the EMA shadow (host fp32 averages) plus the model buffers
@@ -406,8 +409,19 @@ func (t *Trainer) saveEMA(ema *EMA, path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return gotorch.SaveST(f, entries)
+	serr := gotorch.SaveST(f, entries)
+	if cerr := f.Close(); cerr != nil && serr == nil {
+		serr = cerr
+	}
+	if serr == nil {
+		infoCheckpoint(path)
+	}
+	return serr
+}
+
+// infoCheckpoint writes one checkpoint INFO line (unified diagnostics).
+func infoCheckpoint(path string) {
+	fmt.Fprintf(gotorch.DebugSink(), "INFO checkpoint path=%s\n", path)
 }
 
 // hostTensor returns t's host copy, fetching device-resident tensors (the

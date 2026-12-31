@@ -9,6 +9,8 @@ import (
 	"math/rand"
 	"os"
 
+	"github.com/aixfoundry/gotorch"
+
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -61,6 +63,7 @@ func (d *Dataset) loadPatch(s Sample, imgsz int) (patch, error) {
 	defer f.Close()
 	src, _, err := image.Decode(f)
 	if err != nil {
+		gotorchDebugWarn(s.ImagePath, err)
 		return patch{}, fmt.Errorf("goyolo/train: decode %s: %w", s.ImagePath, err)
 	}
 	sb := src.Bounds()
@@ -79,6 +82,11 @@ func (d *Dataset) loadPatch(s Sample, imgsz int) (patch, error) {
 	d.patchCache[s.ImagePath] = p
 	d.patchMu.Unlock()
 	return p, nil
+}
+
+// gotorchDebugWarn writes one bad-image WARN on the unified sink.
+func gotorchDebugWarn(path string, err error) {
+	fmt.Fprintf(gotorch.DebugSink(), "WARN dataset path=%s decode_err=%v\n", path, err)
 }
 
 // mosaic composes the base patch with three random samples on a

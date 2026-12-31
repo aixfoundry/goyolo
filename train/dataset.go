@@ -73,6 +73,7 @@ func LoadYoloDataset(root string, imgSz int) (*Dataset, error) {
 					}
 				}
 				if !ok {
+					warnLoad(sample.ImagePath, line, "unparsable label line")
 					continue
 				}
 				sample.Targets = append(sample.Targets, Target{
@@ -80,6 +81,9 @@ func LoadYoloDataset(root string, imgSz int) (*Dataset, error) {
 					X:   float32(v[1]), Y: float32(v[2]),
 					W: float32(v[3]), H: float32(v[4]),
 				})
+			}
+			if len(sample.Targets) == 0 {
+				warnLoad(sample.ImagePath, "", "empty labels (kept as background)")
 			}
 		}
 		d.Samples = append(d.Samples, sample)
@@ -97,6 +101,13 @@ func parseFloat(s string) (float64, error) {
 	var v float64
 	_, err := fmt.Sscanf(s, "%g", &v)
 	return v, err
+}
+
+// warnLoad writes one dataset-load WARN on the unified sink (bad image /
+// empty label diagnosis; load continues — skip noise stays out of the
+// error channel).
+func warnLoad(path, line, why string) {
+	fmt.Fprintf(gotorch.DebugSink(), "WARN dataset path=%s why=%q line=%q\n", path, why, line)
 }
 
 // LetterboxTargets maps targets from original-image normalized xywh into
