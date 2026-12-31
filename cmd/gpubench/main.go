@@ -155,6 +155,7 @@ func main() {
 		if d < best {
 			best = d
 		}
+		gpu.CensusResident() // 采样推进峰值（CensusPeak 口径）
 	}
 	peakS := ""
 	if *mem {
