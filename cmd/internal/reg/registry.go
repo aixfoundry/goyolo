@@ -433,6 +433,22 @@ func Decode(model string, m any, y *gotorch.Tensor[float32], nc int, conf, iou f
 	switch model {
 	case "v3u", "v5nu", "v8n", "v8s", "v8m", "v9t", "v10n", "v11n", "v12n", "v13n", "v26n":
 		return goyolo.PostProcess(y, nc, conf, iou, 300)
+	case "v1":
+		v1m, ok := m.(*v1.Model[float32])
+		if !ok {
+			return nil, fmt.Errorf("reg: %q model is not *v1.Model[float32]", model)
+		}
+		_ = v1m
+		d := v1.DecodeDetection(y, 3, conf)
+		out := make([]goyolo.Det, 0, len(d))
+		for _, e := range d {
+			out = append(out, goyolo.Det{
+				Class: e.Class, Score: float32(e.Score),
+				X1: float32(e.X - e.W/2), Y1: float32(e.Y - e.H/2),
+				X2: float32(e.X + e.W/2), Y2: float32(e.Y + e.H/2),
+			})
+		}
+		return out, nil
 	case "v6", "v7":
 		d, ok := m.(interface {
 			DecodeRaw(*gotorch.Tensor[float32], float64, float64) []goyolo.Det
