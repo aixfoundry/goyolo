@@ -81,6 +81,28 @@ b8/b16 口径才有可比数字。
 | v6 | 640 | 2 | 145.0s | 5.61 | ≈0（同上） |
 | v2 | 416 | — | OOM | — | 未产出（训练链显存累积待解） |
 
+### 内存对比（GPU 驻留峰值，独占卡口径）
+
+gotorch 侧 = CensusPeak（存活驻留字节峰值，含输入/权重/常驻工作区；
+含 warmup 垃圾未及回收的瞬时水位——GC 滞后口径），torch 侧 =
+max_memory_allocated（纯张量分配）。两者口径不同：gotorch 值包含
+常驻工作区（cublasLt workspace 64MiB、cublas workspace 64MiB、输入
+batch、全部参数副本）且 GC 未及回收的瞬时垃圾计入峰值——直接差值
+仅供量级参考，优化目标 = 消灭「垃圾计入峰值」与步间累积。
+
+| 版本/口径 | gotorch train | torch train | gotorch infer | torch infer |
+|---|---:|---:|---:|---:|
+| v8n b16 640² | 8147.6 MiB | 未采（权重下载中断） | 12749.7 MiB | 457.6 MiB |
+| v10n b16 640² | 11848.9 MiB | 5089.2 MiB | 15502.4 MiB | 1517.1 MiB |
+| v13n b8 640² | 5742.5 MiB | 6635.8 MiB(b16) | 1716.5 MiB | 368.7 MiB |
+| v4 b2 608² | 7777.1 MiB | 未采（b16 OOM） | 20663.9 MiB | 1517.1 MiB |
+| v7 b2 640² | 迭代 OOM（步间累积实例） | 未采 | 未采 | 未采 |
+
+已登记的优化方向：eager 训练链步间驻留累积（census 实证 v1/v2/v1-probe
+线性涨）与 infer warmup 垃圾计入峰值——显式释放语义/缓冲池复用落地后
+两端都会显著下降；缓冲池当前默认关闭（复用安全复查中，gotorch
+90f81ac 留档）。
+
 ## 结论速览
 
 - **训练**（代表性对比，torch cuda best 为基线）：gotorch gpu 训练单步
