@@ -78,6 +78,11 @@ func step(name string, err error) {
 	fmt.Printf("ok: %s\n", name)
 }
 
+var (
+	imgszFlag  = flag.Int("imgsz", 0, "override probe input size (0 = model native; train smoke default 64)")
+	batchFlagN = flag.Int("batch", 1, "probe batch (train chain)")
+)
+
 func main() {
 	model := flag.String("model", "v8n", "registry key")
 	weights := flag.String("weights", "", "init weights path (default per model)")
@@ -244,6 +249,16 @@ func randnInput(sz int) (*gotorch.Tensor[float32], error) {
 	return gotorch.New(x, 1, 3, sz, sz)
 }
 
+// randnInputBatch = randnInput with batch bN ([bN,3,sz,sz], 同一种子逐样本).
+func randnInputBatch(sz, bN int) (*gotorch.Tensor[float32], error) {
+	rng := rand.New(rand.NewSource(0))
+	x := make([]float32, bN*3*sz*sz)
+	for i := range x {
+		x[i] = float32(rng.NormFloat64())
+	}
+	return gotorch.New(x, bN, 3, sz, sz)
+}
+
 // setWarmup applies the ultralytics warmup interp at iteration ni over
 // nw=3 (bias lr 0.1→lr0 向下、其余 lr 0→lr0、momentum 0.8→0.937)：组 0 是
 // bias 组，与 engine/trainer.py warmup 段同式。f 已钳到 ≤1——warmup 之后
@@ -285,7 +300,11 @@ func buildDualSGD(params iter.Seq2[string, *gotorch.Tensor[float32]]) *optim.SGD
 // 正样本集合，loss/梯度在步间跳变一个量级（v8n/v10n/v26n cls NaN 的探针
 // 域根因之一）。randn 让预测位置可分，动力学对齐真实训练。
 func probeTrain(b reg.Build, model string) {
-	b.Imgsz = 64
+	if *imgszFlag > 0 {
+		b.Imgsz = *imgszFlag
+	} else {
+		b.Imgsz = 64
+	}
 	b.M.Train(true)
 	step("build", nil)
 	if err := gpu.SwapParamsResident(b.Root); err != nil {
@@ -297,7 +316,7 @@ func probeTrain(b reg.Build, model string) {
 	}
 	step("EnableGrad", nil)
 
-	xh, err := randnInput(b.Imgsz)
+	xh, err := randnInputBatch(b.Imgsz, *batchFlagN)
 	if err != nil {
 		panic(err)
 	}
@@ -358,7 +377,10 @@ func probeTrain(b reg.Build, model string) {
 
 	nc := reg.DefaultNC(model)
 	loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
-	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	targets := make([][]train.Target, xr.Impl.Sizes[0])
+	for i := range targets {
+		targets[i] = []train.Target{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}
+	}
 	// 官方 warmup 三件套 + bias/rest 双组——v8n 分支与 E2E 分支同口径。
 	// SGD 走 momentum 形态：gotorch GPU SGD 无 wd/nesterov 设备路径
 	// （显式 panic），3 步 smoke 内二者对动力学影响可忽略，warmup 才是
@@ -411,14 +433,18 @@ func probeTrainRegion(m interface {
 	if model == "v1" {
 		lv1 := train.NewV1Loss(3)
 		lv1.Classes = reg.DefaultNC(model)
+		lv1.Side = 7 // v1 头输出恒 7×7 网格（darknet v1 结构固定）
 		loss = lv1
 	} else {
 		lv2 := train.NewV2Loss()
 		lv2.Classes = reg.DefaultNC(model)
-		lv2.GW, lv2.GH = 2, 2 // probe 64² smoke：stride 32 网格 2×2
+		lv2.GW, lv2.GH = b.Imgsz/32, b.Imgsz/32 // stride 32 网格随 imgsz 走
 		loss = lv2
 	}
-	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	targets := make([][]train.Target, xr.Impl.Sizes[0])
+	for i := range targets {
+		targets[i] = []train.Target{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}
+	}
 	var params []*gotorch.Tensor[float32]
 	for _, p := range nn.Parameters[float32](b.Root) {
 		params = append(params, p)
@@ -471,12 +497,15 @@ func probeTrainV4(raw interface {
 	// 共享 9 锚表（train/v4_gate_test.go 同构），64² smoke：网格 8/4/2
 	anchors9 := []float64{12, 16, 19, 36, 40, 28, 36, 75, 76, 55, 72, 146, 142, 110, 192, 243, 459, 401}
 	headsSpec := []train.V4HeadSpec{
-		{Mask: []int{0, 1, 2}, Anchors: anchors9, LW: 8, LH: 8, ScaleXY: 1.2, Classes: nc},
-		{Mask: []int{3, 4, 5}, Anchors: anchors9, LW: 4, LH: 4, ScaleXY: 1.1, Classes: nc},
-		{Mask: []int{6, 7, 8}, Anchors: anchors9, LW: 2, LH: 2, ScaleXY: 1.05, Classes: nc},
+		{Mask: []int{0, 1, 2}, Anchors: anchors9, LW: b.Imgsz / 8, LH: b.Imgsz / 8, ScaleXY: 1.2, Classes: nc},
+		{Mask: []int{3, 4, 5}, Anchors: anchors9, LW: b.Imgsz / 16, LH: b.Imgsz / 16, ScaleXY: 1.1, Classes: nc},
+		{Mask: []int{6, 7, 8}, Anchors: anchors9, LW: b.Imgsz / 32, LH: b.Imgsz / 32, ScaleXY: 1.05, Classes: nc},
 	}
-	loss := train.NewV4Loss(headsSpec, 64, 64)
-	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	loss := train.NewV4Loss(headsSpec, b.Imgsz, b.Imgsz)
+	targets := make([][]train.Target, xr.Impl.Sizes[0])
+	for i := range targets {
+		targets[i] = []train.Target{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}
+	}
 	var params []*gotorch.Tensor[float32]
 	for _, p := range nn.Parameters[float32](b.Root) {
 		params = append(params, p)
@@ -527,8 +556,11 @@ func probeTrainV6(raw interface {
 	fmt.Println("ok: Fetch(cls/distri) — forward sync clean")
 
 	nc := reg.DefaultNC(model)
-	loss := train.NewV6Loss(nc, 64, 64)
-	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	loss := train.NewV6Loss(nc, b.Imgsz, b.Imgsz)
+	targets := make([][]train.Target, xr.Impl.Sizes[0])
+	for i := range targets {
+		targets[i] = []train.Target{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}
+	}
 	var params []*gotorch.Tensor[float32]
 	for _, p := range nn.Parameters[float32](b.Root) {
 		params = append(params, p)
@@ -584,8 +616,11 @@ func probeTrainV7(raw interface {
 		{{4.4375, 3.4375}, {6.0, 7.59375}, {14.34375, 12.53125}},
 	}
 	nc := reg.DefaultNC(model)
-	loss := train.NewV7Loss(anchors, nc, 64, 64)
-	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	loss := train.NewV7Loss(anchors, nc, b.Imgsz, b.Imgsz)
+	targets := make([][]train.Target, xr.Impl.Sizes[0])
+	for i := range targets {
+		targets[i] = []train.Target{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}
+	}
 	var params []*gotorch.Tensor[float32]
 	for _, p := range nn.Parameters[float32](b.Root) {
 		params = append(params, p)
@@ -646,7 +681,10 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 	lossOM := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	lossOO := train.NewDetectionLoss(nc, regMax, []int{8, 16, 32})
 	lossOO.SetTopk(7, 1)
-	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
+	targets := make([][]train.Target, xr.Impl.Sizes[0])
+	for i := range targets {
+		targets[i] = []train.Target{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}
+	}
 	opt := buildDualSGD(gd.Parameters())
 	e2eStep := func(box, cls, box2, cls2 *gotorch.Tensor[float32], shapes [][2]int, st int) error {
 		itemsOM, totalOM, err := lossOM.Loss(box, cls, shapes, targets)
