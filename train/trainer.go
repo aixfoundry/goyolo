@@ -22,6 +22,8 @@ import (
 
 var censusLog = os.Getenv("GOTORCH_CENSUS") != ""
 
+var detachLoss = os.Getenv("GOTORCH_DETACH_LOSS") != ""
+
 // Stepper is the per-version training closure: one batch forward + loss.
 // total must be the tracked scalar loss (backward target); items are the
 // detached (box, cls, third) components for logging.
@@ -240,6 +242,15 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			}
 			if err := total.Backward(nil); err != nil {
 				return nil, err
+			}
+			if cfg.GPU && detachLoss {
+				// 用户侧图生命周期释放（torch 惯例：backward 后不再持有
+				// loss/raw 引用）——detach 断 total 的图旗标，图链交 GC
+				total.DetachInplace()
+			}
+			if cfg.GPU && censusLog {
+				lb, _ := gpu.CensusResident()
+				fmt.Fprintf(cfg.Log, "census post-backward %.1f MiB\n", float64(lb)/(1<<20))
 			}
 			// 梯度累积（torch nbs 语义）：每 acc 个 batch 一次 optimizer
 			// step（loss 不除 acc，梯度求和）；clip + EMA 都挂在 step 上
