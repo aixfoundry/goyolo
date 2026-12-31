@@ -3,7 +3,6 @@ package train
 import (
 	"fmt"
 	"math"
-	"os"
 
 	"github.com/aixfoundry/gotorch"
 	"github.com/aixfoundry/gotorch/gpu"
@@ -263,13 +262,8 @@ func (l *V4Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 			err error
 		)
 		// 驻留 loss（零 PCIe、梯度已对拍宿主）目前 launch 慢于 D2H+宿主
-		// 路径（本栈 launch 延迟 ~ms 级），默认关闭；V4_LOSS_GPU=1 启用
-		gpuLoss := os.Getenv("V4_LOSS_GPU") != ""
-		if resident && gpuLoss {
-			it, tot, err = l.headLossGPU(&l.Heads[hi], raws[hi].Contiguous(), batches, hi)
-		} else {
-			it, tot, err = l.headLoss(&l.Heads[hi], raws[hi].Contiguous(), batches)
-		}
+		// 路径，宿主路径为 v4 GPU 训练的生效路径
+		it, tot, err = l.headLoss(&l.Heads[hi], raws[hi].Contiguous(), batches)
 		if err != nil {
 			return fail(err)
 		}

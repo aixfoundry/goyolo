@@ -27,8 +27,6 @@ var censusLog bool
 // per-step live MiB, written to cfg.Log). API-only — env does not seed it.
 func SetCensus(on bool) { censusLog = on }
 
-var detachLoss = os.Getenv("GOTORCH_DETACH_LOSS") != ""
-
 // Stepper is the per-version training closure: one batch forward + loss.
 // total must be the tracked scalar loss (backward target); items are the
 // detached (box, cls, third) components for logging.
@@ -248,9 +246,9 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			if err := total.Backward(nil); err != nil {
 				return nil, err
 			}
-			if cfg.GPU && detachLoss {
-				// 用户侧图生命周期释放（torch 惯例：backward 后不再持有
-				// loss/raw 引用）——detach 断 total 的图旗标，图链交 GC
+			// 用户侧图生命周期释放（torch 惯例：backward 后不再持有
+			// loss/raw 引用）——detach 断 total 的图旗标，图链交 GC
+			if cfg.GPU {
 				total.DetachInplace()
 			}
 			if cfg.GPU && censusLog {

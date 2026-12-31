@@ -1,7 +1,6 @@
 package reg
 
 import (
-	"os"
 	"fmt"
 	"iter"
 
@@ -123,8 +122,7 @@ func v2Build(nc int) func(weights string) (Build, error) {
 			}
 			return l.Loss(raw.Contiguous(), batches)
 		}
-		freeze := os.Getenv("V2_FREEZE_BN") != ""
-		return Build{M: m, Step: step, Root: &m.Module, Opt: func() *optim.SGD[float32] { return NewOpt(m) }, Imgsz: 416, FreezeBN: freeze}, nil
+		return Build{M: m, Step: step, Root: &m.Module, Opt: func() *optim.SGD[float32] { return NewOpt(m) }, Imgsz: 416}, nil
 	}
 }
 
