@@ -21,7 +21,11 @@ import (
 	"github.com/aixfoundry/goyolo"
 )
 
-var censusLog = os.Getenv("GOTORCH_CENSUS") != ""
+var censusLog bool
+
+// SetCensus toggles the resident-memory census lines (post-backward and
+// per-step live MiB, written to cfg.Log). API-only — env does not seed it.
+func SetCensus(on bool) { censusLog = on }
 
 var detachLoss = os.Getenv("GOTORCH_DETACH_LOSS") != ""
 

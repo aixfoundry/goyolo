@@ -184,7 +184,8 @@ func (l *V7Loss) Loss(raws []*gotorch.Tensor[float32], batches [][]Target) ([3]f
 		}
 		nObj := len(objCol)
 		if goyolo.V7LossTrace() {
-			fmt.Println("V7DBG lvl", lvl, "nObj", nObj, "boxIdx", len(boxIdx), "clsIdx", len(clsIdx), "uni", uni.Numel(), "n", n)
+			fmt.Fprintf(gotorch.DebugSink(), "TRACE v7-assign lvl=%d nObj=%d boxIdx=%d clsIdx=%d uni=%d n=%d\n",
+				lvl, nObj, len(boxIdx), len(clsIdx), uni.Numel(), n)
 		}
 		objSeg, uerr := uni.Narrow(0, 0, nObj)
 		if uerr != nil {

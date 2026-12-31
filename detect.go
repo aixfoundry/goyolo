@@ -370,7 +370,7 @@ func catList[T gotorch.DType](xs []*gotorch.Tensor[T], head *ModuleList[T]) (*go
 func (d *Detect[T]) ForwardList(xs []*gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
 	if debugShapes() {
 		for i, x := range xs {
-			fmt.Println("detect in", i, x.Shape())
+			fmt.Fprintf(gotorch.DebugSink(), "TRACE detect-in in%d=%v\n", i, x.Shape())
 		}
 	}
 	box, cls, _, err := d.ForwardListTrain(xs)
