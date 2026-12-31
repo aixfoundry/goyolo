@@ -25,6 +25,7 @@ import (
 
 	"github.com/aixfoundry/goyolo"
 	"github.com/aixfoundry/goyolo/cmd/internal/reg"
+	"github.com/aixfoundry/goyolo/v2"
 )
 
 // coco91 maps the model's 0..79 classes to COCO category ids
@@ -160,9 +161,23 @@ func main() {
 			fail(fmt.Errorf("%s: %w", img.FileName, err))
 		}
 		inferTotal += time.Since(t0)
-		dets, err := reg.Decode(key, b.M, y, *ncFlag, *conf, *iou)
-		if err != nil {
-			fail(err)
+		var dets []goyolo.Det
+		if key == "v2" {
+			// darknet legacy decode：stretch resize 口径，源尺寸=图像实际尺寸
+			dd := v2.DecodeRegion(y, *conf, lb.SourceW, lb.SourceH)
+			for _, e := range dd {
+				dets = append(dets, goyolo.Det{
+					Class: e.Class, Score: float32(e.Score),
+					X1: float32(e.X - e.W/2), Y1: float32(e.Y - e.H/2),
+					X2: float32(e.X + e.W/2), Y2: float32(e.Y + e.H/2),
+				})
+			}
+		} else {
+			var err error
+			dets, err = reg.Decode(key, b.M, y, *ncFlag, *conf, *iou)
+			if err != nil {
+				fail(err)
+			}
 		}
 		mi := goyolo.MAPImage{W: float64(lb.SourceW), H: float64(lb.SourceH)}
 		if *labels != "" {
