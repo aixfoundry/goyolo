@@ -10,7 +10,7 @@
 | 方 | 硬件 | 软件 | 日期 |
 |---|---|---|---|
 | gotorch cpu / simd | AMD Ryzen 9 7950X（16C/32T，AVX-512） | go1.27.5 linux/amd64，CGO_ENABLED=0 纯 Go；simd = `GOEXPERIMENT=simd` | 2026-12-25 |
-| gotorch gpu | NVIDIA RTX 3090（测试机，driver 580.178.04；GPU 0/1 被 llama-server 占，infer 采 2 号卡、train 采 3 号卡，另有 ~2.5G 常驻显存与 11-13% util 背景） | go1.27.5 + gotorch 纯 Go CUDA driver（无 CGO） | 2026-12-25 |
+| gotorch gpu | NVIDIA RTX 3090 ×4（测试机，driver 580.178.04；本轮采集期间测试卡独占无外部 compute 进程） | go1.27.5 + gotorch 纯 Go CUDA driver（无 CGO） | 2026-12-31 |
 | torch cpu / cuda | 测试机：Intel Xeon E5-2680 v4 ×2（56 线程）/ RTX 3090 | Python 3.12.3，torch 2.11.0+cu130，ultralytics 8.4.37 | 2026-12-25 |
 
 torch cuda 采单卡固定（CUDA_VISIBLE_DEVICES=3）；测试机为共享机，绝对值受
