@@ -55,7 +55,31 @@ torch cuda 采单卡固定（CUDA_VISIBLE_DEVICES=3）；测试机为共享机�
 | v7 | 640 | 49.502 (49.280) | 36.844 (36.561) | 3.196 (3.158) | 2.202 (2.091) | 0.415 (0.094) |
 
 **GPU 14/14**：gotorch 纯 Go CUDA 路径推理与训练单步在全部 14 版本（含
-darknet v1/v2/v4、v6、v7 与 E2E 双头 v10n/v26n）跑通。
+darknet v1/v2/v4、v6、v7 与 E2E 双头 v10n/v26n）跑通。640² 真实几何
+GPU 驻留训练链：v8 系 10 版本既有全通；darknet 系 v1(448²)/v4(608²)/
+v6/v7/v13n 已通（v2 416² 训练链 OOM 待解，probe 3-step 链绿）。
+
+### GPU 3ep 训练对比（darknet 系，共卡背景口径）
+
+训练 cmd/train（-device gpu，驻留链），3ep coco128、mosaic-on、SGD
+nbs=64 梯度累积；batch 按共卡显存预算适配（逐版本注明）；计时为共卡
+背景（llama-server 常驻），不做绝对值对比。mAP 为 cmd/eval -labels on
+last_ema：3ep b2 口径下 acc=nbs/batch=32，optimizer 有效 step 仅 12 次，
+EMA 影子几乎未动 → mAP 无参考意义（待独占窗口 b16 口径补测）。
+
+| 版本 | imgsz | batch | fit total | 末 epoch loss | mAP50/50-95 |
+|---|---:|---:|---:|---:|---|
+| v1 | 448 | 4 | 143.5s | 95.94 | 评估报错待修（eval nc 适配） |
+| v4 | 608 | 2 | 352.9s | 1520.98 | 未产出（见口径） |
+| v6 | 640 | 2 | 145.0s | 5.61 | ≈0（口径见上） |
+| v7 | 640 | 2 | 298.1s | 0.085 | 未产出（见口径） |
+| v13n | 640 | 2 | 126.6s | 5.87 | ≈0（口径见上） |
+| v2 | 416 | — | OOM | — | 未产出 |
+
+**b8 补测**（共卡放得下的两个）：v6 b8 111.6s（loss 2.95）mAP50
+0.0003/0.0001——v6 的 V6Loss 3ep 短窗下仍无有效检测输出（如实记录）；
+**v13n b8 92.3s（loss 3.22）mAP50 0.3028 / mAP50-95 0.2173**——darknet
+系首个有意义 GPU mAP 数字（b8 口径，共卡背景）。
 
 ## 结论速览
 
