@@ -81,6 +81,7 @@ func step(name string, err error) {
 var (
 	imgszFlag  = flag.Int("imgsz", 0, "override probe input size (0 = model native; train smoke default 64)")
 	batchFlagN = flag.Int("batch", 1, "probe batch (train chain)")
+	stepsFlag  = flag.Int("steps", 3, "train probe step count")
 )
 
 func main() {
@@ -386,7 +387,7 @@ func probeTrain(b reg.Build, model string) {
 	// （显式 panic），3 步 smoke 内二者对动力学影响可忽略，warmup 才是
 	// 主导项
 	opt := buildDualSGD(gm.Parameters())
-	for st := 1; st <= 3; st++ {
+	for st := 1; st <= *stepsFlag; st++ {
 		setWarmup(opt, float64(st-1))
 		box, cls, _, err := gm.ForwardTrain(xr)
 		if err != nil {
@@ -403,6 +404,8 @@ func probeTrain(b reg.Build, model string) {
 			os.Exit(0)
 		}
 		opt.Step(nil)
+		lb, lc := gpu.CensusResident()
+		fmt.Printf("census: step %d live %.1f MiB / %d bufs\n", st, float64(lb)/(1<<20), lc)
 		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
 		for _, it := range items {
 			if math.IsNaN(it) || math.IsInf(it, 0) {
@@ -450,7 +453,7 @@ func probeTrainRegion(m interface {
 		params = append(params, p)
 	}
 	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
-	for st := 1; st <= 3; st++ {
+	for st := 1; st <= *stepsFlag; st++ {
 		raw, err := m.Forward(xr)
 		if err != nil {
 			fmt.Printf("BREAK at Forward step %d: %v\n", st, err)
@@ -466,6 +469,8 @@ func probeTrainRegion(m interface {
 			os.Exit(0)
 		}
 		opt.Step(nil)
+		lb, lc := gpu.CensusResident()
+		fmt.Printf("census: step %d live %.1f MiB / %d bufs\n", st, float64(lb)/(1<<20), lc)
 		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
 		for _, it := range items {
 			if math.IsNaN(it) || math.IsInf(it, 0) {
@@ -511,7 +516,7 @@ func probeTrainV4(raw interface {
 		params = append(params, p)
 	}
 	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
-	for st := 1; st <= 3; st++ {
+	for st := 1; st <= *stepsFlag; st++ {
 		heads, err := raw.ForwardTrain(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
@@ -527,6 +532,8 @@ func probeTrainV4(raw interface {
 			os.Exit(0)
 		}
 		opt.Step(nil)
+		lb, lc := gpu.CensusResident()
+		fmt.Printf("census: step %d live %.1f MiB / %d bufs\n", st, float64(lb)/(1<<20), lc)
 		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
 		for _, it := range items {
 			if math.IsNaN(it) || math.IsInf(it, 0) {
@@ -566,7 +573,7 @@ func probeTrainV6(raw interface {
 		params = append(params, p)
 	}
 	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
-	for st := 1; st <= 3; st++ {
+	for st := 1; st <= *stepsFlag; st++ {
 		cls, distri, err := raw.ForwardTrain(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
@@ -582,6 +589,8 @@ func probeTrainV6(raw interface {
 			os.Exit(0)
 		}
 		opt.Step(nil)
+		lb, lc := gpu.CensusResident()
+		fmt.Printf("census: step %d live %.1f MiB / %d bufs\n", st, float64(lb)/(1<<20), lc)
 		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
 		for _, it := range items {
 			if math.IsNaN(it) || math.IsInf(it, 0) {
@@ -626,7 +635,7 @@ func probeTrainV7(raw interface {
 		params = append(params, p)
 	}
 	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
-	for st := 1; st <= 3; st++ {
+	for st := 1; st <= *stepsFlag; st++ {
 		heads, err := raw.ForwardTrain(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrain step %d: %v\n", st, err)
@@ -642,6 +651,8 @@ func probeTrainV7(raw interface {
 			os.Exit(0)
 		}
 		opt.Step(nil)
+		lb, lc := gpu.CensusResident()
+		fmt.Printf("census: step %d live %.1f MiB / %d bufs\n", st, float64(lb)/(1<<20), lc)
 		fmt.Printf("ok: step %d loss=[%v %v %v]\n", st, items[0], items[1], items[2])
 		for _, it := range items {
 			if math.IsNaN(it) || math.IsInf(it, 0) {
@@ -719,7 +730,7 @@ func probeTrainE2E(gd train.GateDualModel, b reg.Build, model string, xr *gotorc
 		}
 		return nil
 	}
-	for st := 1; st <= 3; st++ {
+	for st := 1; st <= *stepsFlag; st++ {
 		box, cls, box2, cls2, shapes, err := gd.ForwardTrainDual(xr)
 		if err != nil {
 			fmt.Printf("BREAK at ForwardTrainDual step %d: %v\n", st, err)
