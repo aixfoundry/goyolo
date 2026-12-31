@@ -283,6 +283,10 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			}
 			count++
 			step++
+			// 调试 step 语境：窗口/采样门与 alloc 聚合行都接同一个
+			// step 序（诊断面开销 = 常数次比较，零开销红线不破）
+			gotorch.AdvanceDebugStep()
+			gpu.AllocStepBoundary(step)
 			// 驻留缓冲经 finalizer 释放，高速训练循环下 GC 滞后会抬显存
 			// 峰值——周期性 GC 促使 finalizer 及时执行；FreeOSMemory
 			// 同步等待 finalizer 队列排空（runtime.GC 只标记清扫，
