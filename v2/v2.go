@@ -228,6 +228,7 @@ func numV2[T gotorch.DType](v float64) T {
 // darknet's model indexing (pools are rows too), so the route(-9)/(-1,-4)
 // and reorg relative sources resolve exactly as darknet resolves them.
 func (m *Model[T]) Forward(x *gotorch.Tensor[T]) (*gotorch.Tensor[T], error) {
+	m.Debug = m.Debug[:0]
 	type rowPlan struct {
 		conv  int // conv-table index, -1 for pool/route/reorg rows
 		pool  bool
