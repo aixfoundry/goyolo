@@ -4,10 +4,8 @@ package v8
 // 同一种子化输入、同一检测损失下各跑一次前向+反向，逐参数梯度按
 // maxRel ≤ 5e-5 对拍。V8_GRADPARITY=1 启用（需 GPU）。
 //
-// 背景：gpu.Unary:silu 融合反向曾漏乘 σ 因子（σ+x(1−σ) vs
-// σ(1+x(1−σ))），conv 反向曾对 offset x 视图裸用基址（dW 错区）——
-// 两者沿共享骨干逐层放大至 1e12、训练 3 步 NaN；本测试钉住
-// 「全图梯度 vs 宿主」防结构回归。
+// 全图梯度 vs 宿主对拍防结构回归：gpu.Unary:silu 融合反向需含 σ 因子
+// （σ+x(1−σ)），conv 反向对 offset x 视图需用视图基址（否则 dW 错区）。
 // 界限：elemVM 的 sigmoid/silu 链基于 ex2.approx（≈3e-7/次），沿 22 层
 // 反传累积后 GPU vs 宿主各参数范数偏差落在 5e-5..1.3e-4（GPU 自漂移
 // 0，无结构离群）；压入 5e-5 需精确 exp 内核，属 kernel 精度分期，

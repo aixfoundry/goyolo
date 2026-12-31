@@ -359,10 +359,10 @@ func probeTrain(b reg.Build, model string) {
 	nc := reg.DefaultNC(model)
 	loss := train.NewDetectionLoss(nc, 16, []int{8, 16, 32})
 	targets := [][]train.Target{{{Cls: 1, X: 0.5, Y: 0.5, W: 0.2, H: 0.3}}}
-	// 官方 warmup 三件套 + bias/rest 双组——v8n 分支此前是常数 lr/momentum
-	// 单组，一步即满幅更新，与 E2E 分支（b20b5ee）不一致。SGD 走 momentum
-	// 形态：gotorch GPU SGD 无 wd/nesterov 设备路径（显式 panic），3 步
-	// smoke 内二者对动力学影响可忽略，warmup 才是主导项
+	// 官方 warmup 三件套 + bias/rest 双组——v8n 分支与 E2E 分支同口径。
+	// SGD 走 momentum 形态：gotorch GPU SGD 无 wd/nesterov 设备路径
+	// （显式 panic），3 步 smoke 内二者对动力学影响可忽略，warmup 才是
+	// 主导项
 	opt := buildDualSGD(gm.Parameters())
 	for st := 1; st <= 3; st++ {
 		setWarmup(opt, float64(st-1))

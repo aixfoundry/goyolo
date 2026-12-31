@@ -78,10 +78,10 @@ darknet v1/v2/v4、v6、v7 与 E2E 双头 v10n/v26n）跑通。
 
 ## 口径说明
 
-- gotorch gpu 计时取 `cmd/gpubench`（本次新增）：驻留 forward（推理以
+- gotorch gpu 计时取 `cmd/gpubench`：驻留 forward（推理以
   Fetch 兜底同步）或驻留 forward+loss+backward+SGD step（训练以首参数
   Fetch 兜底同步），前后 torch.cuda.empty_cache。batch=2 与 cmd/bench /
-  bench_torch.py 对齐；旧 `cmd/probe`（batch=1、训练 64² smoke、不计时）
+  bench_torch.py 对齐；`cmd/probe`（batch=1、训练 64² smoke、不计时）
   仅用于链路定位，不作为本矩阵数字来源。
 - torch 训练链 warmup=0（本矩阵口径）：全零输入 + 随机 init 的 ultralytics
   家族在 warmup 步后 DFL/BN 链梯度爆（max grad 1e34）→ loss NaN，为保
@@ -94,9 +94,8 @@ darknet v1/v2/v4、v6、v7 与 E2E 双头 v10n/v26n）跑通。
 - 权重来源：torch 侧优先 testdata 发布 `.pt`/`.safetensors`（v11n 从
   safetensors 装入 yaml 模型，避免随机 init 的训练 NaN）；缺失时回退
   yaml 随机 init。gotorch 侧全部 testdata safetensors/weights。
-- v6（goyolo）infer 曾在 batch>1 panic（`appendFlat` 硬编码 batch=1，
-  e4ca273 引入）——本次已修（`t.Shape()[0]`），v1/v2/v4/v6/v7 全版本
-  batch=2 前后通过。
+- v6（goyolo）infer 按 `t.Shape()[0]` 动态取 batch，支持 batch>1；
+  v1/v2/v4/v6/v7 全版本 batch=2 前后通过。
 - 训练 loss 值不做矩阵判据（只报告）：两侧 loss 语义一致（同损失、同
   超参 lr 0.01 / momentum 0.937 / wd 5e-4），数值差异属位级契约范畴。
 
@@ -130,7 +129,7 @@ for m in v3u v5nu v8n v9t v10n v11n v12n v13n v26n v1 v2 v4 v6 v7; do
 done
 ```
 
-## 训练收敛对比（COCO128 · 10ep · v8n/v10n，mosaic 全程开启口径，重测落地）
+## 训练收敛对比（COCO128 · 10ep · v8n/v10n，mosaic 全程开启口径）
 
 > 从单步计时升级为端到端收敛对比：两侧以**相同数据**（COCO128 128 图，
 > train==val 同集）、**相同 epoch/batch/imgsz**（10/16/640）、**同源预训练
@@ -141,9 +140,9 @@ done
 > 0.5）在测试机的 4×3090 上**每作业独占一卡**（torch v8n/v10n → GPU0/1，
 > goyolo v8n/v10n → GPU2；GPU3 因 llama-server 常驻 14.3GB 显存不足以跑
 > v10n 驻留链，v10n 顺延 GPU2 单卡），比较训练时长与 mAP50/mAP50-95。
-> 日期 2026-12-30（重测轮；首轮无 mosaic 口径数字并列见下表，† 行作废）。
+> 日期 2026-12-30。无 mosaic 口径数字作为归因基线并列见下节。
 >
-> **epochs=10 为压缩时长口径**（原计划 50ep）：mAP 绝对值相应降低，
+> **epochs=10 为压缩时长口径**（torch 官方协议为 50ep）：mAP 绝对值相应降低，
 > 但两侧 epoch 数相同、口径一致，横向可比。注：10ep×8 步/ep=80 batch，
 > 均在 torch warmup 下限 100 迭代内——两侧 lr 全程处于 warmup 爬坡段
 >（0→0.008），同 semantics 同等影响。
@@ -165,13 +164,11 @@ done
 | **增强** | ultralytics 默认全套：mosaic 1.0（close_mosaic=-1 全程开）、HSV、translate 0.1、scale 0.5、fliplr 0.5 | 同（86a42bc 全套转写；close_mosaic=-1） |
 | 种子 | seed=0（dataloader/augment 侧） | shuffle seed=1（各自确定性） |
 
-**公平性差异（首轮如实记录）**：首轮增强两侧不同——torch 全套默认增强
-vs goyolo 仅水平翻转。**本轮（重测）已抵消**：goyolo 86a42bc 落地
-ultralytics 默认增强全套（mosaic/affine/HSV/flipud 逐字转录）后，两侧
-以 mosaic 全程开启（close_mosaic=-1）+ 同套 HSV/affine/flip 对齐重测，
-首轮"增强未抵消"的保留项解除。
+**增强口径**：两侧增强一致——goyolo（86a42bc）逐字转录 ultralytics
+默认增强全套（mosaic/affine/HSV/flipud），两侧均 mosaic 全程开启
+（close_mosaic=-1）+ 同套 HSV/affine/flip。
 
-### 结果（mosaic-on 口径，2026-12-30 重测）
+### 结果（mosaic-on 口径，2026-12-30）
 
 | 版本 | 方 | 总时长 | 每 epoch（均值） | 末 epoch 训练损失 box/cls/dfl | mAP50 | mAP50-95 |
 |---|---|---:|---:|---|---:|---:|
@@ -180,7 +177,7 @@ ultralytics 默认增强全套（mosaic/affine/HSV/flipud 逐字转录）后，�
 | v10n | torch cuda | 51.8s | 2.7s | 1.285 / 1.296 / 1.138 | 0.759 | 0.580 |
 | v10n | goyolo gpu | 2169.2s | 216.9s | 2.247 / 2.375 / 2.307 | 0.6799 | 0.5362 |
 
-**训练耗时优化后重测（2026-12-30 第二轮，驻留 Cat scatter 内核 + b 2D
+**训练耗时优化后（2026-12-30，驻留 Cat scatter 内核 + b 2D
 广播 StridedBatched GEMM + Alloc OOM 重试，gotorch 50bb220..de6088f）**：
 口径与上表完全一致（同数据/超参/增强/-close-mosaic -1，每作业独占一卡，
 v10n GPU3 与 llama-server 共卡但 util=0 背景）：
@@ -210,9 +207,9 @@ v8n b8 640² 图化（CaptureTrainGraph fwd+bwd 双窗、PCap=2048 驻留目标�
 写交互，追查记录见 gotorch 5c83160 commit message），b8 端到端双跑数字
 待收敛后回填。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
 （nvidia-smi 无外部 compute 进程）后启动；nohup 后台跑的数字不作为质量
-结论——本轮一轮 10ep 后台 run 的 mAP 崩坏观测（0.0117）即显存竞争/
-并行 eval 的环境污染（权威矩阵 5 行前台 run 全部与代码状态对齐，epoch1
-loss 逐位一致），已归档不复现。**3ep 短窗 mAP 锚点**：v8n b16 640²
+结论——后台 nohup run 的一次 10ep mAP 崩坏观测（0.0117）即显存竞争/
+并行 eval 的环境污染实例（权威矩阵 5 行前台 run 全部与代码状态对齐，epoch1
+loss 逐位一致）。**3ep 短窗 mAP 锚点**：v8n b16 640²
 mosaic-on 3ep 正常值 ≈0.60/0.48（基线锚 0.6097/0.4802、A/B 双向
 0.5996-0.6086 同带）——短窗 mAP 不可与 10ep 终值（0.686+）混读。
 
@@ -220,7 +217,7 @@ mosaic-on 3ep 正常值 ≈0.60/0.48（基线锚 0.6097/0.4802、A/B 双向
 letterbox 追加轮——与 goyolo cmd/eval 同口径：v8n 0.748/0.565、v10n
 0.754/0.570。goyolo mAP 为 cmd/eval -labels on last_ema：v8n last
 0.6884/0.5452、v10n last 0.6799/0.5361。时长口径：训练主循环 fit total，
-torch 含逐 epoch 内建 val。首轮无 mosaic 口径数字（归因基线）：
+torch 含逐 epoch 内建 val。无 mosaic 口径数字（归因基线）：
 
 | 版本 | 方 | 总时长 | mAP50 | mAP50-95 |
 |---|---|---:|---:|---:|
@@ -250,7 +247,7 @@ torch 含逐 epoch 内建 val。首轮无 mosaic 口径数字（归因基线）�
   torch 等效；goyolo 评估器读数 0.686/0.543 偏低纯属**输入几何口径差**
   （goyolo letterbox auto-pad 至 stride-32 倍数、ApproxBiLinear resize、
   自研 NMS vs torch 方形 640/INTER_LINEAR/torchvision NMS），方向与
-  首轮评估器对拍一致（见下表 torch last.pt 换 goyolo 评估器同降）。
+  下表 torch last.pt 换 goyolo 评估器同降的对拍一致。
 - **v10n 残差 ~6%（0.709 vs 0.754）**：同权重交叉验证 0.7089/0.5290
   （ema）/0.7088/0.5287（last）——残差在评估器侧与权重侧各占一半：
   (a) 评估器侧：v10n o2o 头的 one2many→one2one 分支选择 + 解码布局在
@@ -262,12 +259,10 @@ torch 含逐 epoch 内建 val。首轮无 mosaic 口径数字（归因基线）�
   不可直比，但轨迹斜率显示 goyolo 侧收敛更慢（10ep 窗内未到底）。
   50ep 协议下是否收敛到同点，留待后续验证。
 
-### † 解除（GPU 前向缺陷修复后重测，数字已替换）
+### 训练链可信度
 
-首轮 goyolo mAP 0.0047† 的根因是三处 gotorch GPU 驻留前向内核缺陷
-（fetchHostImpl 基址裸读 / bcast0 sub-div 操作数翻转 / 融合 conv 视图
-硬拒，修复清单见下），修复后重测：**goyolo v8n 训出权重交叉验证
-0.747/0.571 与 torch 基线打平**——训练链数值已可信，† 标记解除。
+**goyolo v8n 训出权重交叉验证 0.747/0.571 与 torch 基线打平**——训练链
+数值可信；缺陷修复历史见 CHANGELOG 与 commit message。
 
 ### 评估器等价性（交叉验证）
 
@@ -279,7 +274,7 @@ ap_per_class 置信度排序累计 TP/FP → compute_ap 哨兵补边 + 包络 +
 
 交叉验证矩阵（同一权重换侧评估，mAP 差值即评估器差值）：
 
-**重测轮（mosaic-on，健康权重）**：
+**mosaic-on 权重（goyolo 训出）**：
 
 | 权重 | 评估器 | mAP50 | mAP50-95 |
 |---|---|---:|---:|
@@ -292,66 +287,50 @@ ap_per_class 置信度排序累计 TP/FP → compute_ap 哨兵补边 + 包络 +
 | goyolo v10n last（mosaic-on） | goyolo cmd/eval -labels | 0.6799 | 0.5361 |
 | goyolo v10n last（mosaic-on） | ultralytics val（rect=False） | 0.7088 | 0.5287 |
 
-**首轮（失效权重，留档）**：
+**torch v8n last.pt 换侧对拍**：
 
 | 权重 | 评估器 | mAP50 | mAP50-95 |
 |---|---|---:|---:|
-| goyolo v8n last_ema（首轮†） | goyolo cmd/eval -labels | 0.0047 | 0.0027 |
-| goyolo v8n last_ema（首轮†） | ultralytics val（rect=False） | 0.0045 | 0.0014 |
-| goyolo v8n last（首轮†） | goyolo cmd/eval -labels | 0.0233 | 0.0155 |
-| goyolo v8n last（首轮†） | ultralytics val（rect=False） | 0.0236 | 0.0101 |
 | torch v8n last.pt | goyolo cmd/eval -labels（tools/export_weights.py 转 safetensors） | 0.702 | 0.567 |
 | torch v8n last.pt | ultralytics val（rect=False） | 0.753 | 0.582 |
 
-等价性结论（两轮合并）：失效权重（首轮，mAP≈0）上两评估器 mAP50 差
-<0.0003、序完全一致；健康权重（重测 goyolo 训出）上 goyolo 评估器
-系统性低于 ultralytics 0.03–0.06（v8n 0.686 vs 0.747、v10n 0.680 vs
-0.709），残差来自输入几何口径差（goyolo letterbox auto-pad 至
-stride-32 倍数 vs ultralytics rect=False 方形 640）+ resize 内核差
-（ApproxBiLinear vs cv2 INTER_LINEAR）+ NMS 实现差——与首轮 torch
-last.pt 换侧对拍（0.702 vs 0.753，−0.05）同向同量级，**换侧后 v8n
-goyolo 权重 0.7475/0.5707 与 torch 基线 0.748/0.565 打平**，评估器
-残差不影响训练等价性结论。
+等价性结论：goyolo 评估器系统性低于 ultralytics 0.03–0.06（v8n 0.686
+vs 0.747、v10n 0.680 vs 0.709），残差来自输入几何口径差（goyolo
+letterbox auto-pad 至 stride-32 倍数 vs ultralytics rect=False 方形
+640）+ resize 内核差（ApproxBiLinear vs cv2 INTER_LINEAR）+ NMS 实现
+差——与 torch last.pt 换侧对拍（0.702 vs 0.753，−0.05）同向同量级，
+**换侧后 v8n goyolo 权重 0.7475/0.5707 与 torch 基线 0.748/0.565
+打平**，评估器残差不影响训练等价性结论。
 
 ### 工程与改动
 
-- gotorch：GPU SGD 设备内核补齐 wd 缩放 / nesterov 修正 / 梯度预缩放
+- gotorch：GPU SGD 设备内核含 wd 缩放 / nesterov 修正 / 梯度预缩放
   （gs 项，clip_grad_norm_ 等价）；ElemVM 程序寄存器超限显式报错
-  （此前 gs≠1+wd≠0+nesterov 组合超 16 寄存器被静默丢弃产出错值）；
-  Buffer.Free 改流序释放（cuMemFreeAsync）——修复异步内核仍引用待释放
-  显存导致的间歇 INVALID_VALUE/段错误；optim.ClipGradNorm（含驻留梯度
-  D2H 取范数）。
+  （gs≠1+wd≠0+nesterov 组合超 16 寄存器时报错而非产出错值）；
+  Buffer.Free 走流序释放（cuMemFreeAsync），避免异步内核引用已释放
+  显存；optim.ClipGradNorm（含驻留梯度 D2H 取范数）。
 - goyolo：cmd/train -device gpu（参数/缓冲驻留 + 逐步 H2D + 驻留链
   backward/SGD/EMA 影子）；Trainer 对齐 ultralytics 训练循环（三参数组、
   warmup 100 迭代下限、nbs 梯度累积、每 epoch lr 阶跃、clip、EMA 挂
   step）；cmd/eval -labels 直接算 ultralytics 口径 mAP；checkpoint/EMA
   落盘支持驻留张量。
-- **首轮遗留（阻塞重测）已全部修复并重测落地**：gotorch GPU 驻留前向
-  在真实 640² v8 几何下激活偏离宿主——fetchHostImpl 视图物化 / bcast0
-  sub-div 操作数序 / 融合 conv 视图物化，均带 640² 真实几何回归钉；
-  725 条 golden parity sweep（probe+full 档）远端验证全绿。本轮重测前
-  又发现并修复 upsample 守卫误伤设备内核路径（8e8fa4a 回归，ed9bc85
-  ：守卫原置于设备内核分发之前，f32 连续驻留输入被一并拒绝，goyolo
-  训练链 layer 10/13 全断）；GPU 驻留前向缺陷修复后 goyolo 侧 10ep
-  重测数字已回填上表，† 解除。
-- 增强差异已抵消（goyolo 86a42bc 转写 ultralytics 默认增强全套，重测
-  双侧 mosaic-on 对齐）；mosaic 的独立贡献归因见上节（10ep 短窗为净
-  负贡献，两侧同受影响）。
-- v26n 未进本轮（压缩口径后裁剪）。
-- 首轮共修复三处真实缺陷后才得到可用基线：BN running 统计值接收者
-  吞更新（gotorch 51e6ecb）、GPU Buffer 立即释放 use-after-free
-  （gotorch 4fecfcd，长训练链间歇崩溃）、GPU SGD 缺 wd/nesterov 设备
-  路径（gotorch 4fecfcd）。
-- 并行口径：测试机 4×3090 本轮 llama-server 重启后四卡各常驻
-  11.6–14.3GB（背景 util 0%，不抢算力）；torch→GPU0/1、goyolo v8n→
-  GPU2；goyolo v10n 驻留链显存需求超出 GPU3 剩余（首跑 OOM），顺延
-  GPU2 在 v8n 完成后单卡跑（v10n 计时无共卡，仍独占）。首轮为全空卡
-  独占，两轮时长数字不受背景显存影响（util=0 背景）。
+- **gotorch GPU 驻留前向数值保障**：fetchHostImpl 视图物化 / bcast0
+  sub-div 操作数序 / 融合 conv 视图物化 / upsample 守卫（不误伤 f32
+  连续驻留输入）均带 640² 真实几何回归钉；725 条 golden parity sweep
+  （probe+full 档）远端验证全绿。
+- 增强：goyolo（86a42bc）转写 ultralytics 默认增强全套，双侧 mosaic-on
+  对齐；mosaic 的独立贡献归因见上节（10ep 短窗为净负贡献，两侧同受
+  影响）。
+- v26n 未纳入本矩阵训练收敛对比（压缩口径后裁剪）。
+- 并行口径：测试机 4×3090 四卡各常驻 11.6–14.3GB（llama-server，背景
+  util 0%，不抢算力）；torch→GPU0/1、goyolo v8n→GPU2；goyolo v10n
+  驻留链显存需求超出 GPU3 剩余，GPU2 在 v8n 完成后单卡跑（v10n 计时
+  无共卡，独占）。时长数字不受背景显存影响（util=0 背景）。
 
 ### 采集命令（可复现）
 
 ```bash
-# 重测轮（mosaic-on 口径，2026-12-30）
+# mosaic-on 口径（2026-12-30）
 # torch 侧（测试机）
 cd <goyolo 工作树>
 CUDA_VISIBLE_DEVICES=0 python3 tools/train_bench_torch.py -model ~/yolov8n.pt \
@@ -371,7 +350,7 @@ python3 tools/import_goyolo_weights.py -st runs/bench_train2/goyolo_v8n_mosaic/l
 python3 tools/crossval_val.py -pt runs/bench_train2/goyolo_v8n_mosaic/last_ema.pt \
   -data ~/datasets/coco128_train.yaml -out runs/bench_train2/v8n_crossval_ema.json
 
-# 首轮（无 mosaic 口径，归因基线留档）
+# 无 mosaic 口径（归因基线）
 CUDA_VISIBLE_DEVICES=2 python3 tools/train_bench_torch.py \
   -model testdata/yolov8n.pt -data ~/datasets/coco128_train.yaml -out runs/bench_train/torch_v8n
 CUDA_VISIBLE_DEVICES=2 /tmp/goyolo-train -model v8n -data ~/datasets/coco128_goyolo \
