@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,6 +42,8 @@ type cocoResult struct {
 	BBox       []float64 `json:"bbox"` // xywh, source pixels
 	Score      float64   `json:"score"`
 }
+
+var darknetLegacy = map[string]bool{"v1": true, "v2": true}
 
 func main() {
 	weights := flag.String("weights", "", "safetensors state file")
@@ -121,9 +124,35 @@ func main() {
 		if _, err := os.Stat(path); err != nil {
 			continue // subset run: only downloaded images are evaluated
 		}
-		x, lb, err := goyolo.LoadImageTensor(path, *imgSize)
-		if err != nil {
-			fail(fmt.Errorf("%s: %w", img.FileName, err))
+		var x *gotorch.Tensor[float32]
+		var lb goyolo.Letterbox
+		if darknetLegacy[key] {
+			// darknet v1/v2 训练口径 = 直接 resize 到模型尺寸（无
+			// letterbox pad）：坐标映射为源→模型线性缩放
+			src, err := goyolo.LoadImageStretch(path, *imgSize, *imgSize)
+			if err != nil {
+				fail(fmt.Errorf("%s: %w", img.FileName, err))
+			}
+			x = src
+			f, err2 := os.Open(path)
+			if err2 != nil {
+				fail(err2)
+			}
+			cfgImg, _, err2 := image.DecodeConfig(f)
+			f.Close()
+			if err2 != nil {
+				fail(err2)
+			}
+			lb = goyolo.Letterbox{SourceW: cfgImg.Width, SourceH: cfgImg.Height,
+				ModelW: *imgSize, ModelH: *imgSize,
+				Gain: min(float64(*imgSize)/float64(cfgImg.Width), float64(*imgSize)/float64(cfgImg.Height)),
+				PadX: 0, PadY: 0}
+		} else {
+			var err error
+			x, lb, err = goyolo.LoadImageTensor(path, *imgSize)
+			if err != nil {
+				fail(fmt.Errorf("%s: %w", img.FileName, err))
+			}
 		}
 		t0 := time.Now()
 		y, err := m.Forward(x)
