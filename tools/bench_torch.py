@@ -16,6 +16,7 @@ darknet 系（v1/v2/v4）用 tools/torch_legacy.py 的忠实 torch 转写
 随机初始化权重。
 """
 import argparse
+import resource
 import sys
 import time
 
@@ -134,6 +135,8 @@ def main():
     ap.add_argument("-device", default="cpu", choices=["cpu", "cuda"])
     ap.add_argument("-iters", type=int, default=10)
     ap.add_argument("-warmup", type=int, default=2)
+    ap.add_argument("-mem", action="store_true",
+                    help="report memory peaks (gpu max_memory_allocated / cpu ru_maxrss)")
     args = ap.parse_args()
 
     device = args.device
@@ -236,6 +239,8 @@ def main():
         opt.step()
         return total
 
+    if device == "cuda" and args.mem:
+        torch.cuda.reset_peak_memory_stats()
     first_loss = None
     for i in range(args.warmup):
         try:
@@ -260,9 +265,20 @@ def main():
     loss_s = ""
     if args.mode == "train" and first_loss is not None:
         loss_s = f" loss={float(first_loss):.4f}"
+    mem_s = ""
+    if args.mem:
+        # 内存口径：GPU = max_memory_allocated（训练 step 级峰值）；CPU =
+        # ru_maxrss 峰值（Linux KiB→MiB）。峰值在 warmup+iters 全程累计。
+        if device == "cuda":
+            torch.cuda.synchronize()
+            peak_mib = torch.cuda.max_memory_allocated() / (1 << 20)
+            mem_s = f" gpu_peak={peak_mib:.1f}MiB"
+        else:
+            peak_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            mem_s = f" rss_peak={peak_kib / 1024:.1f}MiB"
     print(f"mode={args.mode} model={args.model} imgsz={imgsz} "
           f"batch={args.batch} device={device} "
-          f"mean={total_t / args.iters:.4f}s best={best:.4f}s iters={args.iters}{loss_s}")
+          f"mean={total_t / args.iters:.4f}s best={best:.4f}s iters={args.iters}{loss_s}{mem_s}")
 
 
 if __name__ == "__main__":
