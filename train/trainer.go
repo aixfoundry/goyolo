@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -279,9 +280,12 @@ func (t *Trainer) Fit() ([][3]float64, error) {
 			count++
 			step++
 			// 驻留缓冲经 finalizer 释放，高速训练循环下 GC 滞后会抬显存
-			// 峰值——周期性 GC 促使 finalizer 及时执行
+			// 峰值——周期性 GC 促使 finalizer 及时执行；FreeOSMemory
+			// 同步等待 finalizer 队列排空（runtime.GC 只标记清扫，
+			// finalizer 在独立 goroutine 异步运行）
 			if cfg.GPU && step%32 == 0 {
 				runtime.GC()
+				debug.FreeOSMemory()
 			}
 			if cfg.GPU && censusLog {
 				lb, lc := gpu.CensusResident()
