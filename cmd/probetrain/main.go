@@ -30,6 +30,9 @@ func main() {
 	imgsz := flag.Int("imgsz", 640, "input size")
 	iters := flag.Int("iters", 20, "probe iterations")
 	warmup := flag.Int("warmup", 6, "warmup iterations")
+	diag := flag.Bool("diag", false, "print per-iter loss + param checksum")
+	lrFlag := flag.Float64("lr", 0.01, "SGD learning rate")
+	momFlag := flag.Float64("mom", 0.937, "SGD momentum")
 	flag.Parse()
 	build, ok := reg.Registry()["v8n"]
 	if !ok {
@@ -50,7 +53,7 @@ func main() {
 	for _, p := range nn.Parameters[float32](b.Root) {
 		params = append(params, p)
 	}
-	opt := optim.NewSGD(params, optim.WithLR(0.01), optim.WithMomentum(0.937))
+	opt := optim.NewSGD(params, optim.WithLR(*lrFlag), optim.WithMomentum(*momFlag))
 	var firstParam *gotorch.Tensor[float32]
 	for _, p := range params {
 		firstParam = p
@@ -179,6 +182,30 @@ func main() {
 			panic(err)
 		}
 		sum += v
+		if *diag {
+			// 参数实际变化量（Step 是否生效）
+			p0 := params[0]
+			pf, err := gpu.Fetch(p0)
+			if err != nil {
+				panic(err)
+			}
+			sum := 0.0
+			for _, v := range pf.Impl.Data {
+				sum += float64(v)
+			}
+			gsum := 0.0
+			if g := p0.Grad(); g != nil {
+				gf, err := gpu.Fetch(g)
+				if err == nil {
+					for _, gv := range gf.Impl.Data {
+						gsum += float64(gv)
+					}
+				}
+			} else {
+				gsum = -1
+			}
+			fmt.Printf("iter %d: loss=%.4g param0sum=%.6f gradsum=%.6f\n", it, v, sum, gsum)
+		}
 		_ = it
 	}
 	d := time.Since(t0)
