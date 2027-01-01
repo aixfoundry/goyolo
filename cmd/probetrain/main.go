@@ -38,6 +38,7 @@ func main() {
 	flag.Parse()
 	if *traceFlag {
 		gotorch.SetTrace(gotorch.AreaTrainGraph | gotorch.AreaCapture | gotorch.AreaLT)
+		gpu.SetAllocDiagnostics(true, false)
 	}
 
 	build, ok := reg.Registry()["v8n"]
@@ -80,6 +81,7 @@ func main() {
 			{Cls: 0, X: 0.72, Y: 0.62, W: 0.3, H: 0.3},
 		}
 	}
+	gpu.AllowMissingLeaves(true)
 	loss := train.NewDetectionLoss(80, 16, []int{8, 16, 32})
 	m := b.M.(*v8.Model[float32])
 	if *traceGrad {
