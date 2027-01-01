@@ -256,10 +256,13 @@ RTX 3090）**：v8n b16 640² 图化（CaptureTrainGraph fwd+bwd 双窗、叶子
 断言——历史口径修正：此前「loss 恒 232.8 同带」实为 SGD Step 零更新
 （leaf.Grad 被 set_to_none 清 nil + AccumulateGrad Go 赋值不进图），
 loss 同带不能作为图化训练收敛证据；当前口径 = 参数真实更新 + loss 下降
-（最小链 8 iter param sum 单调）。v8n b16 全模型图化梯度链的 liveness
-× Backward 观测仍在收尾（pinned 406/1244 的 arena 压缩率与部分 leaf
-梯度落位待收束，见 gotorch graph_train.go leafSlot 注释）。b8 图化
-~445-796 ms/iter。**运维纪律**（不变）：基准训练前台 + GPU 独占确认；
+（最小链 8 iter param sum 单调）。v8n 全模型（184 叶）图化梯度链收束归档为后续工程：bwdSeg 显式
+Backward 后 liveness pinned 406/1244（测量遍/捕获遍分配序偏差 +
+leaf 梯度无 death 观测），b16 1GB 级 arena 分配落表外 OOM——需
+liveness death 打点适配窗内 Backward 的专项；叶子梯度落位已改
+窗外 SyncGrads D2D + gradSeen 稀疏叶子语义（gotorch f82d769）。
+最小链强口径钉绿；v8n b4/b16 图化收敛数字待该专项后回填。b8 图化
+~445-796 ms/iter（零更新轨迹口径，强口径数字待专项）。**运维纪律**（不变）：基准训练前台 + GPU 独占确认；
 合成探针（probetrain）lr=0.01 在 v8n b16 640² 会真实发散（lr=0.001
 平稳收敛）——发散归因见 gotorch autograd 显式归还修复（4ea2256）与
 probetrain -diag/-lr/-mom harness（66dc5a4）。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
