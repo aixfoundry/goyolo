@@ -248,14 +248,21 @@ CPU/PCIe 开销而非内核时长（CUDA Graph 推理 6.9ms 跑全图的既有�
 容差内但浮点加法顺序变化经多 epoch 混沌放大轨迹分叉（「容差内 ≠ 训练
 等价」实例，记录备查）。
 
-**CUDA Graph 训练链验证状态（2026-12-31，gotorch d813264+5c83160）**：
-v8n b8 640² 图化（CaptureTrainGraph fwd+bwd 双窗、PCap=2048 驻留目标、
-梯度 arena 常驻零累积）实测 arena 4691 MiB（fwd 4557+bwd 134）；b16
-理论 ~2× 超出 24GB 共享卡余量（llama-server 常驻 12-14GB）——图化档位
-定 b8，b16 留待独占/更大显存卡。fwd 图捕获+短程回放 5/5 稳定；长程
-（15 iter 级）重放偶发挂死未收敛（疑 bwd 窗重放与 arena 槽/BN lerp 原地
-写交互，追查记录见 gotorch 5c83160 commit message），b8 端到端双跑数字
-待收敛后回填。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
+**CUDA Graph 训练链验证状态（2027-01-01，gotorch 4ea2256+117574e，独占
+RTX 3090）**：v8n b16 640² 图化（CaptureTrainGraph fwd+bwd 双窗、叶子
+梯度常驻槽 + SyncGrads）实测 **15 iter replay 稳定 ~826-845 ms/iter**
+（eager 同口径 ~1.01-1.03 s/iter，图化 ~1.22×）。**强口径验收钉**
+（gotest TestTrainGraphStepMinimal）：图链 param sum 逐 iter 单调演化
+断言——历史口径修正：此前「loss 恒 232.8 同带」实为 SGD Step 零更新
+（leaf.Grad 被 set_to_none 清 nil + AccumulateGrad Go 赋值不进图），
+loss 同带不能作为图化训练收敛证据；当前口径 = 参数真实更新 + loss 下降
+（最小链 8 iter param sum 单调）。v8n b16 全模型图化梯度链的 liveness
+× Backward 观测仍在收尾（pinned 406/1244 的 arena 压缩率与部分 leaf
+梯度落位待收束，见 gotorch graph_train.go leafSlot 注释）。b8 图化
+~445-796 ms/iter。**运维纪律**（不变）：基准训练前台 + GPU 独占确认；
+合成探针（probetrain）lr=0.01 在 v8n b16 640² 会真实发散（lr=0.001
+平稳收敛）——发散归因见 gotorch autograd 显式归还修复（4ea2256）与
+probetrain -diag/-lr/-mom harness（66dc5a4）。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
 （nvidia-smi 无外部 compute 进程）后启动；nohup 后台跑的数字不作为质量
 结论——后台 nohup run 的一次 10ep mAP 崩坏观测（0.0117）即显存竞争/
 并行 eval 的环境污染实例（权威矩阵 5 行前台 run 全部与代码状态对齐，epoch1
