@@ -145,10 +145,9 @@ WinAlloc 顺序区（win 容量 = (fwd+bwd)×1.3）+ captureFreeQueue 延迟释�
 
 ## 口径说明
 
-- gotorch gpu 计时取 `cmd/gpubench`：驻留 forward（推理以
+- gotorch gpu 计时取 `cmd/bench -device gpu`：驻留 forward（推理以
   Fetch 兜底同步）或驻留 forward+loss+backward+SGD step（训练以首参数
-  Fetch 兜底同步）。batch=2 与 cmd/bench / bench_torch.py 对齐；
-  `cmd/probe`（batch=1、训练 64² smoke、不计时）不作为本矩阵数字来源。
+  Fetch 兜底同步）。batch=2 与 bench_torch.py 对齐；
 - torch 训练链 warmup=0（本矩阵口径）：全零输入 + 随机 init 的 ultralytics
   家族在 warmup 步后 DFL/BN 链梯度爆（max grad 1e34）→ loss NaN，为保
   计时有效性全部 torch 训练格 warmup=0；gotorch 侧保持 warmup=2（其训练
@@ -190,10 +189,10 @@ cd <goyolo 工作树>
 
 # ── gotorch gpu（多核 GPU 测试机，3090）──────────────────────────────────
 export PATH=/usr/local/go/bin:$PATH GOPROXY=off
-go build -o /tmp/gpubench ./cmd/gpubench
+go build -o /tmp/bench_gpu ./cmd/bench
 for m in v3u v5nu v8n v9t v10n v11n v12n v13n v26n v1 v2 v4 v6 v7; do
-  CUDA_VISIBLE_DEVICES=2 /tmp/gpubench -model $m -mode infer -batch 2 -iters 3 -warmup 2
-  CUDA_VISIBLE_DEVICES=3 /tmp/gpubench -model $m -mode train -batch 2 -iters 3 -warmup 2
+  CUDA_VISIBLE_DEVICES=2 /tmp/bench_gpu -device gpu -model $m -mode infer -batch 2 -iters 3 -warmup 2
+  CUDA_VISIBLE_DEVICES=3 /tmp/bench_gpu -device gpu -model $m -mode train -batch 2 -iters 3 -warmup 2
 done
 ```
 
@@ -238,8 +237,8 @@ done
 | v10n | torch cuda | 51.8s | 2.7s | 1.285 / 1.296 / 1.138 | 0.759 | 0.580 |
 | v10n | goyolo gpu | 206.7s | 20.7s | 2.285 / 2.361 / 2.323 | 0.6611 | 0.5250 |
 
-mAP 与 torch 同带（10ep 短窗波动量级）。单步分解（v8n b16 640²
-probe）：fwd+loss 0.55s、backward 0.42s、optimizer 4ms——瓶颈消除后为
+mAP 与 torch 同带（10ep 短窗波动量级）。单步分解（v8n b16 640² 分段
+计时）：fwd+loss 0.55s、backward 0.42s、optimizer 4ms——瓶颈消除后为
 驻留内核主导（CUDA Graph 推理 6.9ms 跑全图佐证 launch 开销非内核时长）。
 梯度侧 gb 归约保持逐批 β 累加序——批量归约版数值在 parity 容差内但浮点
 加法顺序变化经多 epoch 混沌放大轨迹分叉（「容差内 ≠ 训练等价」实例）。

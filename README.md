@@ -31,12 +31,14 @@ v13/             # YOLOv13 n/s/l/x（iMoonLab：DSConv/DSC3k2 轻量块 + 超图
 v26/             # YOLO26 n/s/m/l/x（v11 拓扑 + SPPF 变体 + attn-C3k2 P5 + 无 DFL 头，
                  # reg_max=1 直接回归）装配 + 权重加载
 cmd/predict/       # CLI：单图推理 + 计时（v3–v13/v26 吃 safetensors，v1/v2/v4 吃 safetensors（darknet .weights 仍兼容））
-cmd/probe/        # GPU 可行性探针：-mode infer 前向驻留计时，-mode train 逐段定位训练链断点
 cmd/eval/        # COCO 子集批量推理，导出 COCO results json
 cmd/train/       # 训练 CLI：goyolo-train -model v8n -data <yolo 格式> -epochs 50
                  #（全部 14 个版本：v3u/v5nu/v8n/s/m/v9t 单头 + v10n/v26n E2E 双头 +
                  # v1/v2/v4/v6/v7 各自损失转写；flip 增强、warmup+线性 lr、SGD
                  # momentum、checkpoint 续训；v1 冻结 BN、nc 需匹配权重的类别数）
+cmd/bench/       # 计时基准 CLI：-device cpu|gpu × infer|train，全版本单步计时
+cmd/convert/     # darknet .weights → safetensors 转换（内置逐位验证）
+cmd/probetrain/  # 图化训练验收 harness（合成探针任务：param 更新 + loss 口径）
 train/           # 训练栈：全部版本的损失转写（gotorch autograd 可微）+ YOLO 格式
                  # 数据集 + Trainer + 共享门禁 runner——v8 系 DetectionLoss
                  #（TaskAlignedAssigner + BCE/CIoU/DFL/L1）、v1/v2 darknet SSE、

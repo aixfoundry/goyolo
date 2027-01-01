@@ -1,6 +1,8 @@
-// probetrain: v8n 640² CUDA-Graph 训练链验证 harness（b8 图化 vs 逐算子）。
+// probetrain: v8n 640² CUDA-Graph 训练链验收 harness（合成探针任务，
+// 无数据集依赖）。仅 v8 系（v8 头 DFL 损失语义硬绑定）。
 //
-//	-mode graph|eager  -probe（合成 batch 分段计时）| -epoch（数据集端到端）
+//	-mode graph|eager  -diag（强口径：per-iter loss + 非零梯度参数 sum）
+//	-iters/-warmup/-batch/-imgsz/-lr
 //
 // 图路径：CaptureTrainGraph 双窗（fwd=ForwardTrain box/cls 驻留；
 // bwd=LossFromResident+Backward），窗外宿主 assigner + UpdateTargets。
