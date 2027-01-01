@@ -262,7 +262,11 @@ leaf 梯度无 death 观测），b16 1GB 级 arena 分配落表外 OOM——需
 liveness death 打点适配窗内 Backward 的专项；叶子梯度落位已改
 窗外 SyncGrads D2D + gradSeen 稀疏叶子语义（gotorch f82d769）。
 最小链强口径钉绿；v8n b4/b16 图化收敛数字待该专项后回填。b8 图化
-~445-796 ms/iter（零更新轨迹口径，强口径数字待专项）。**运维纪律**（不变）：基准训练前台 + GPU 独占确认；
+~445-796 ms/iter（零更新轨迹口径，强口径数字待专项）。
+**专项进展（2027-01-01，gotorch 369a6c0）**：窗内显存释放延迟队列
+落地（capture 会话期 Free 入队、窗关闭后排空）——最小链强口径钉绿
+（机制验证）；v8n 全模型残留 cuGraphInstantiate INVALID_VALUE
+（184-leaf 窗内入队量×instantiate 交互，CUDA 层专项归档）。**运维纪律**（不变）：基准训练前台 + GPU 独占确认；
 合成探针（probetrain）lr=0.01 在 v8n b16 640² 会真实发散（lr=0.001
 平稳收敛）——发散归因见 gotorch autograd 显式归还修复（4ea2256）与
 probetrain -diag/-lr/-mom harness（66dc5a4）。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
