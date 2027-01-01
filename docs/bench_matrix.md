@@ -274,7 +274,10 @@ pinned==0 门已还原 + DetachLiveness 解挂防御）——b16 强口径收敛
 轨迹（无强口径）+ eager 训练全量；beta 链 capture probe 证 β 分段
 链 capture 数值无固有缺陷（01f42c4）。**运维纪律**（不变）：基准训练前台 + GPU 独占确认；
 合成探针（probetrain）lr=0.01 在 v8n b16 640² 会真实发散（lr=0.001
-平稳收敛）——发散归因见 gotorch autograd 显式归还修复（4ea2256）与
+平稳收敛；发散归因 = lr 过大 + 当时窗内释放队列缺位的复合——归因
+勘误：loss 震荡不能单独归因 lr，见 gotorch autograd 显式归还修复
+（4ea2256）、窗内释放延迟队列（369a6c0）与 notReady 流式累加
+steal 门停用（40ca501，视图别名污染形态））——
 probetrain -diag/-lr/-mom harness（66dc5a4）。**质量结论的运维纪律**：基准训练必须前台 + GPU 独占确认
 （nvidia-smi 无外部 compute 进程）后启动；nohup 后台跑的数字不作为质量
 结论——后台 nohup run 的一次 10ep mAP 崩坏观测（0.0117）即显存竞争/
