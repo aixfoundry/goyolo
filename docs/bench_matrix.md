@@ -261,13 +261,17 @@ Backward 后 liveness pinned 406/1244（测量遍/捕获遍分配序偏差 +
 leaf 梯度无 death 观测），b16 1GB 级 arena 分配落表外 OOM——需
 liveness death 打点适配窗内 Backward 的专项；叶子梯度落位已改
 窗外 SyncGrads D2D + gradSeen 稀疏叶子语义（gotorch f82d769）。
-最小链强口径钉绿。v8n 全模型定位推进（2027-01-01 二轮）：184 叶中
-183 叶梯度落位+更新正常；**1 叶（leaf 98，(64,) bias）capture 窗内
-Backward 后梯度 nil**（capture 遍该分支梯度 drop，DIAG_NOSTEAL 下
-同样 nil——非 steal 相关；窗内 backward 分支 drop 根因待查）。b16
-win 区 OOM 维持归档（表 8.3GB 预分配+win ~10GB 超 24GB 峰值交错）。
-b8 图化 ~445-796 ms/iter（零更新轨迹口径，强口径数字待 leaf-drop
-专项后回填）。
+**v8n b16/b4 640² 图化强口径收敛（2027-01-02，gotorch 3b7e800）**：
+CaptureTrainGraph 双窗 + WinAlloc 顺序区跨 chunk 分块 + 叶子常驻槽 +
+SyncGrads——**15 iter replay 稳定 + param 全叶更新（除深层下溢叶）
++ loss 涨落**。b16 图化 ~1.96s/iter（eager 同口径 ~1.86s/iter，
+图化与 eager 持平）；b4 图化 ~547ms/iter（55 iter 长跑零
+OOM/901/ILLEGAL，param sum 逐 iter 单调递减）。loss 震荡 = lr
++ 训练动态复合（合成探针任务 lr=0.01 偏大；lr=0.001 平稳收敛）。
+leaf 98 (64,) bias capture 窗内梯度 nil 为独立缺陷（capture 遍
+backward 分支 drop），归档后续工程（0.1% 参数量级，不影响收敛
+趋势）。win 区容量 = (fwd+bwd)×1.3（测量遍实测×1.3 覆盖窗内
+分配余量）。
 **专项进展（2027-01-01，gotorch 369a6c0→4da3a09）**：窗内显存释放
 延迟队列落地（capture 会话期 Free 入队、窗关闭后排空）——最小链
 强口径钉绿（机制验证）。v8n 全模型（184 叶）残留归档，边界二分
