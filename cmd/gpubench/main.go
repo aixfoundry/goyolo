@@ -144,7 +144,7 @@ func main() {
 		if err := step(); err != nil {
 			panic(fmt.Errorf("iter %d: %w", i, err))
 		}
-		// D2H 兜底同步（Fetch 语义同 bench/perf 的 syncGPU）
+		// D2H 兜底同步（Fetch 语义同 cmd/perf 的 syncGPU）
 		if *mode == "train" && firstParam != nil {
 			if _, err := gpu.Fetch(firstParam); err != nil {
 				panic(err)
